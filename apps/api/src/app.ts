@@ -18,6 +18,7 @@ import { auctionsRouter } from './modules/auctions/auctions.routes.js';
 import { verificationRouter } from './modules/verification/verification.routes.js';
 import { commerceRouter } from './modules/commerce/commerce.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
+import { lotsRouter } from './modules/lots/lots.routes.js';
 import { docsRouter } from './openapi/docs.routes.js';
 
 function sanitizeObject(obj: unknown): unknown {
@@ -114,6 +115,7 @@ export function createApp(): Express {
   app.use('/api/v1', auctionsRouter);
   app.use('/api/v1', verificationRouter);
   app.use('/api/v1', commerceRouter);
+  app.use('/api/v1', lotsRouter);
   app.use('/api/v1', adminRouter);
   app.use('/api/v1', listingsRouter);
 

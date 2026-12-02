@@ -73,3 +73,23 @@ export interface AuctionPublicStateDTO {
   serverTimeMs: number;
 }
 
+export type VehicleConditionType =
+  | 'brand_new'
+  | 'foreign_used'
+  | 'nigerian_used'
+  | 'accident_damaged'
+  | 'salvage'
+  | 'scrap_parts_only';
+
+export type VehiclePreferenceType = 'sporty' | 'luxury' | 'rugged' | 'family' | 'economy';
+
+export type LotStatusType =
+  | 'draft'
+  | 'pending_approval'
+  | 'published'
+  | 'active'
+  | 'reserved'
+  | 'sold'
+  | 'closed'
+  | 'cancelled';
+

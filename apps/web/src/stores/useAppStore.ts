@@ -24,12 +24,16 @@ interface AppState {
   theme: 'light' | 'dark';
   dataSaver: boolean;
   serverClockOffsetMs: number;
+  compareIds: string[];
   setSession: (payload: { accessToken: string; refreshToken?: string; user: AuthUser }) => void;
   updateUser: (partial: Partial<AuthUser>) => void;
   clearSession: () => void;
   toggleTheme: () => void;
   toggleDataSaver: () => void;
   setServerClockOffset: (serverTimeMs: number) => void;
+  toggleCompareId: (id: string) => { added: boolean; full: boolean; nextIds: string[] };
+  setCompareIds: (ids: string[]) => void;
+  clearCompareIds: () => void;
 }
 
 const savedTheme =
@@ -43,6 +47,18 @@ const savedRefresh =
   typeof window !== 'undefined' ? localStorage.getItem('autodey_refresh_token') : null;
 const savedUserRaw =
   typeof window !== 'undefined' ? localStorage.getItem('autodey_user') : null;
+const savedCompareRaw =
+  typeof window !== 'undefined' ? localStorage.getItem('autodey_compare_ids') : null;
+
+function parseSavedCompareIds(): string[] {
+  if (!savedCompareRaw) return [];
+  try {
+    const parsed = JSON.parse(savedCompareRaw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string').slice(0, 4) : [];
+  } catch {
+    return [];
+  }
+}
 
 if (typeof document !== 'undefined') {
   document.documentElement.classList.toggle('dark', savedTheme === 'dark');
@@ -55,6 +71,7 @@ export const useAppStore = create<AppState>((set) => ({
   theme: savedTheme,
   dataSaver: savedDataSaver,
   serverClockOffsetMs: 0,
+  compareIds: parseSavedCompareIds(),
 
   setSession: ({ accessToken, refreshToken, user }) => {
     localStorage.setItem('autodey_access_token', accessToken);
@@ -101,5 +118,45 @@ export const useAppStore = create<AppState>((set) => ({
 
   setServerClockOffset: (serverTimeMs: number) =>
     set({ serverClockOffsetMs: serverTimeMs - Date.now() }),
+
+  toggleCompareId: (id: string) => {
+    let outcome = { added: false, full: false, nextIds: [] as string[] };
+    set((state) => {
+      if (state.compareIds.includes(id)) {
+        const nextIds = state.compareIds.filter((item) => item !== id);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('autodey_compare_ids', JSON.stringify(nextIds));
+        }
+        outcome = { added: false, full: false, nextIds };
+        return { compareIds: nextIds };
+      }
+      if (state.compareIds.length >= 4) {
+        outcome = { added: false, full: true, nextIds: state.compareIds };
+        return state;
+      }
+      const nextIds = [...state.compareIds, id];
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('autodey_compare_ids', JSON.stringify(nextIds));
+      }
+      outcome = { added: true, full: false, nextIds };
+      return { compareIds: nextIds };
+    });
+    return outcome;
+  },
+
+  setCompareIds: (ids: string[]) => {
+    const clean = Array.from(new Set(ids.filter(Boolean))).slice(0, 4);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('autodey_compare_ids', JSON.stringify(clean));
+    }
+    set({ compareIds: clean });
+  },
+
+  clearCompareIds: () => {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('autodey_compare_ids');
+    }
+    set({ compareIds: [] });
+  },
 }));
 

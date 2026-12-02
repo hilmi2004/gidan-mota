@@ -2,24 +2,29 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowLeftRight,
+  BellPlus,
   Calculator,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  CreditCard,
   Expand,
   FileCheck2,
   Gavel,
   Heart,
+  Layers,
   MapPin,
   MessageCircle,
   MessageSquare,
   Phone,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   TrendingDown,
 } from 'lucide-react';
-import { BRAND_CONFIG, formatKobo, getBidIncrementKobo } from '@autodey/shared';
+import { BRAND_CONFIG, formatKobo, getBidIncrementKobo, nairaToKobo } from '@autodey/shared';
 import {
   Avatar,
   Badge,
@@ -27,13 +32,19 @@ import {
   Card,
   Countdown,
   EmptyState,
+  Input,
   Modal,
   PriceTag,
   Select,
   Skeleton,
   useToast,
 } from '../../components/ui';
-import { ListingCard, type ListingSummaryItem } from '../../components/listings/ListingCards';
+import {
+  ListingCard,
+  formatConditionLabel,
+  isSalvageCondition,
+  type ListingSummaryItem,
+} from '../../components/listings/ListingCards';
 import { apiRequest } from '../../lib/api';
 import { useAppStore } from '../../stores/useAppStore';
 
@@ -53,6 +64,7 @@ interface ListingDetailResponse {
     fuelType: string;
     bodyType: string;
     driveSide: string;
+    drivetrain?: string;
     engineSize?: string;
     exteriorColor: string;
     interiorColor: string;
@@ -60,8 +72,19 @@ interface ListingDetailResponse {
     state: string;
     lga: string;
     vin?: string;
+    vinRaw?: string;
     customsStatus: string;
     accidentHistory: string;
+    preferences?: string[];
+    damageDetails?: {
+      damageDescription?: string;
+      salvageClassification?: 'repairable' | 'salvage_only' | 'parts_only';
+      drivable?: boolean;
+      airbagsDeployed?: boolean;
+    } | null;
+    lotId?: string | null;
+    lotItemRef?: string | null;
+    status?: string;
     priceKobo: number;
     negotiable: boolean;
     swapAccepted: boolean;
@@ -153,6 +176,8 @@ export const ListingDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { pushToast } = useToast();
   const user = useAppStore((s) => s.user);
+  const compareIds = useAppStore((s) => s.compareIds);
+  const toggleCompareId = useAppStore((s) => s.toggleCompareId);
   const setServerClockOffset = useAppStore((s) => s.setServerClockOffset);
 
   const [data, setData] = useState<ListingDetailResponse | null>(null);
@@ -165,6 +190,25 @@ export const ListingDetailPage: React.FC = () => {
   const [reportReason, setReportReason] = useState('scam_or_advance_fee');
   const [reportDetails, setReportDetails] = useState('');
   const [startingChat, setStartingChat] = useState(false);
+
+  // Module 4: Buy Now Checkout State
+  const [buyNowOpen, setBuyNowOpen] = useState(false);
+  const [deliveryMethod, setDeliveryMethod] = useState<'pickup_inspection' | 'dealer_handover'>('pickup_inspection');
+  const [buyerNotes, setBuyerNotes] = useState('');
+  const [buyingNow, setBuyingNow] = useState(false);
+  const [activeOrder, setActiveOrder] = useState<{
+    reference: string;
+    paymentReference: string;
+    agreedPriceKobo: number;
+    reservationExpiresAt: string;
+    status: string;
+  } | null>(null);
+
+  // Module 7: Price & Offer Monitoring State
+  const [priceWatchOpen, setPriceWatchOpen] = useState(false);
+  const [targetPriceNaira, setTargetPriceNaira] = useState('');
+  const [savingWatch, setSavingWatch] = useState(false);
+  const [watchingPrice, setWatchingPrice] = useState(false);
 
   // Naira Finance Calculator state
   const [downPaymentPercent, setDownPaymentPercent] = useState(30);
@@ -376,7 +420,7 @@ export const ListingDetailPage: React.FC = () => {
           <span className="text-ink font-semibold truncate max-w-[200px]">{listing.title}</span>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <Button
             variant="outline"
             size="sm"
@@ -386,15 +430,112 @@ export const ListingDetailPage: React.FC = () => {
             {favorited ? 'Saved' : 'Save'}
           </Button>
           <Button
+            variant={compareIds.includes(listing.id) ? 'secondary' : 'outline'}
+            size="sm"
+            leftIcon={<ArrowLeftRight className="w-4 h-4" />}
+            onClick={() => {
+              const out = toggleCompareId(listing.id);
+              if (out.full) {
+                pushToast({ type: 'warning', title: 'Comparison list full (max 4)' });
+                return;
+              }
+              pushToast({
+                type: 'info',
+                title: out.added ? 'Added to Compare' : 'Removed from Compare',
+              });
+            }}
+          >
+            {compareIds.includes(listing.id) ? 'In Compare' : '+ Compare'}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<BellPlus className="w-4 h-4 text-brand-600" />}
+            onClick={() => {
+              if (!user) {
+                navigate('/auth');
+                return;
+              }
+              setPriceWatchOpen(true);
+            }}
+          >
+            {watchingPrice ? 'Monitoring Price' : 'Monitor Price'}
+          </Button>
+          <Link
+            to={`/verify?vin=${encodeURIComponent(listing.vinRaw || '')}&listingId=${encodeURIComponent(listing.id)}`}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<ShieldCheck className="w-4 h-4 text-brand-600" />}
+            >
+              Verify VIN
+            </Button>
+          </Link>
+          <Button
             variant="outline"
             size="sm"
             leftIcon={<Share2 className="w-4 h-4" />}
             onClick={handleShare}
           >
-            Share on WhatsApp
+            Share
           </Button>
         </div>
       </div>
+
+      {/* Mandatory Salvage / Accident / Scrap Condition & Safety Disclosure Banner (Module 5) */}
+      {isSalvageCondition(listing.condition) && (
+        <Card className="bg-red-500/10 border-red-600/40 p-5 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="salvage_warning">
+              {listing.condition === 'scrap_parts_only'
+                ? 'SCRAP / SPARE PARTS ONLY'
+                : listing.condition === 'accident_damaged'
+                  ? 'ACCIDENT-DAMAGED DISCLOSURE'
+                  : 'SALVAGE VEHICLE DISCLOSURE'}
+            </Badge>
+            {listing.damageDetails?.salvageClassification && (
+              <Badge variant="neutral">
+                Classification:{' '}
+                {listing.damageDetails.salvageClassification.replace(/_/g, ' ').toUpperCase()}
+              </Badge>
+            )}
+            <Badge variant="neutral">
+              {listing.damageDetails?.drivable ? 'Starts / Rolls' : 'Non-Drivable (Tow Required)'}
+            </Badge>
+          </div>
+          <p className="text-sm font-bold text-ink">
+            Important Buyer Notice: This vehicle is NOT listed as a standard roadworthy car.
+          </p>
+          <p className="text-xs text-ink-secondary leading-relaxed">
+            {listing.damageDetails?.damageDescription ||
+              'Inspect structural, mechanical, and safety components with a certified technician prior to purchase.'}
+          </p>
+        </Card>
+      )}
+
+      {/* Vehicle Lot Reference Banner (Module 6) */}
+      {listing.lotId && listing.lotItemRef && (
+        <Card className="bg-indigo-500/10 border-indigo-500/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs">
+            <Layers className="w-5 h-5 text-indigo-600 shrink-0" />
+            <div>
+              <p className="font-bold text-ink">
+                Part of Official Vehicle Lot — Item Ref:{' '}
+                <span className="font-mono">{listing.lotItemRef}</span>
+              </p>
+              <p className="text-ink-secondary">
+                This vehicle is also available inside a multi-vehicle or lot-based offering.
+              </p>
+            </div>
+          </div>
+          <Link to={`/lots/${listing.lotId}`}>
+            <Button variant="secondary" size="sm">
+              View Vehicle Lot →
+            </Button>
+          </Link>
+        </Card>
+      )}
 
       {/* Main 2-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
@@ -483,18 +624,19 @@ export const ListingDetailPage: React.FC = () => {
               {[
                 {
                   label: 'Condition',
-                  value:
-                    listing.condition === 'foreign_used'
-                      ? 'Foreign Used (Tokunbo)'
-                      : listing.condition === 'nigerian_used'
-                        ? 'Nigerian Used'
-                        : 'Brand New',
+                  value: formatConditionLabel(listing.condition),
                 },
                 { label: 'Mileage', value: `${listing.mileageKm.toLocaleString()} km` },
+                { label: 'Engine Capacity', value: listing.engineSize || 'Standard' },
                 { label: 'Transmission', value: (listing?.transmission || 'AUTOMATIC').toUpperCase() },
                 { label: 'Fuel Type', value: (listing?.fuelType || 'PETROL').toUpperCase() },
                 { label: 'Body Style', value: (listing?.bodyType || 'SEDAN').toUpperCase() },
-                { label: 'Drive Side', value: listing.driveSide === 'lhd' ? 'Left-Hand Drive' : 'Right-Hand Drive' },
+                {
+                  label: 'Drive Config',
+                  value: `${(listing.drivetrain || 'FWD').toUpperCase()} • ${
+                    listing.driveSide === 'lhd' ? 'LHD' : 'RHD'
+                  }`,
+                },
                 { label: 'Exterior Color', value: listing.exteriorColor },
                 { label: 'Interior', value: listing.interiorColor },
                 {
@@ -773,15 +915,56 @@ export const ListingDetailPage: React.FC = () => {
               </div>
 
               <div className="space-y-2.5 pt-2">
+                {listing.status === 'sold' ? (
+                  <div className="p-3 rounded-control bg-red-500/10 border border-red-500/30 text-center text-xs font-bold text-signal-danger">
+                    THIS VEHICLE HAS BEEN SOLD
+                  </div>
+                ) : listing.status === 'reserved' ? (
+                  <div className="p-3 rounded-control bg-amber-500/10 border border-amber-500/30 text-center text-xs font-bold text-amber-700 dark:text-amber-400">
+                    CURRENTLY RESERVED — PENDING BUYER CHECKOUT
+                  </div>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    leftIcon={<ShoppingBag className="w-4 h-4" />}
+                    onClick={async () => {
+                      if (!user) {
+                        navigate('/auth');
+                        return;
+                      }
+                      // Refresh latest availability status before opening checkout
+                      try {
+                        const latest = await apiRequest<ListingDetailResponse>(`/listings/${slug}`);
+                        setData(latest);
+                        if (latest.listing.status !== 'active') {
+                          pushToast({
+                            type: 'warning',
+                            title: 'Vehicle Unavailable',
+                            message: `This vehicle is currently ${latest.listing.status}.`,
+                          });
+                          return;
+                        }
+                      } catch {
+                        // continue with current state if network transient
+                      }
+                      setBuyNowOpen(true);
+                    }}
+                  >
+                    Buy Now ({formatKobo(listing.priceKobo, { compact: true })})
+                  </Button>
+                )}
+
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   size="md"
                   fullWidth
                   loading={startingChat}
                   leftIcon={<MessageSquare className="w-4 h-4" />}
                   onClick={handleStartChat}
                 >
-                  Found something you like? Chat Seller
+                  Chat Seller / Make Enquiry
                 </Button>
 
                 <Button
@@ -1007,6 +1190,262 @@ export const ListingDetailPage: React.FC = () => {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Buy Now Checkout Modal (Module 4) */}
+      <Modal
+        open={buyNowOpen}
+        onClose={() => setBuyNowOpen(false)}
+        title="Buy Now — Vehicle Purchase Order"
+        description="Reserves this vehicle exclusively for 30 minutes while your payment is verified."
+      >
+        {!activeOrder ? (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-control bg-elevated border border-line flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-ink">{listing.title}</p>
+                <p className="text-xs text-ink-secondary">
+                  {formatConditionLabel(listing.condition)} • {listing.lga}, {listing.state}
+                </p>
+              </div>
+              <PriceTag kobo={listing.priceKobo} size="md" />
+            </div>
+
+            <Select
+              label="Handover & Inspection Preference"
+              value={deliveryMethod}
+              onChange={(e) => setDeliveryMethod(e.target.value as typeof deliveryMethod)}
+              options={[
+                {
+                  value: 'pickup_inspection',
+                  label: 'Physical Inspection & Handover at Safe Location',
+                },
+                {
+                  value: 'dealer_handover',
+                  label: 'Direct Dealer Showroom Handover',
+                },
+              ]}
+            />
+
+            <Input
+              label="Buyer Notes for Seller (Optional)"
+              value={buyerNotes}
+              onChange={(e) => setBuyerNotes(e.target.value)}
+              placeholder="Preferred inspection date or contact note..."
+            />
+
+            <p className="text-xs text-ink-secondary bg-emerald-500/10 border border-brand-500/30 p-3 rounded-control">
+              Clicking <strong>Reserve & Create Order</strong> checks live availability, locks the
+              vehicle so no other buyer can purchase simultaneously, and generates your official
+              transaction reference. The vehicle is only marked SOLD after payment verification.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setBuyNowOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={buyingNow}
+                leftIcon={<ShoppingBag className="w-4 h-4" />}
+                onClick={async () => {
+                  setBuyingNow(true);
+                  try {
+                    const res = await apiRequest<{
+                      message: string;
+                      order: {
+                        reference: string;
+                        paymentReference: string;
+                        agreedPriceKobo: number;
+                        reservationExpiresAt: string;
+                        status: string;
+                      };
+                    }>('/purchases/initiate', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        listingId: listing.id,
+                        deliveryMethod,
+                        buyerNotes: buyerNotes || undefined,
+                      }),
+                    });
+                    setActiveOrder(res.order);
+                    setData((prev) =>
+                      prev
+                        ? { ...prev, listing: { ...prev.listing, status: 'reserved' } }
+                        : null,
+                    );
+                    pushToast({
+                      type: 'success',
+                      title: `Order Created: ${res.order.reference}`,
+                      message: res.message,
+                    });
+                  } catch (err) {
+                    pushToast({
+                      type: 'error',
+                      title: 'Purchase Could Not Start',
+                      message: err instanceof Error ? err.message : 'Vehicle unavailable.',
+                    });
+                  } finally {
+                    setBuyingNow(false);
+                  }
+                }}
+              >
+                Reserve & Create Order
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="p-4 rounded-control bg-emerald-500/10 border border-brand-500/30 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Transaction Reference</span>
+                <span className="font-mono font-bold text-sm text-ink">
+                  {activeOrder.reference}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Payment Reference</span>
+                <span className="font-mono text-ink">{activeOrder.paymentReference}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Amount Due</span>
+                <span className="font-mono font-bold text-ink">
+                  {formatKobo(activeOrder.agreedPriceKobo)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Status</span>
+                <Badge variant="phone_verified">{activeOrder.status.toUpperCase()}</Badge>
+              </div>
+            </div>
+
+            {activeOrder.status === 'payment_pending' ? (
+              <div className="flex flex-wrap justify-between gap-2 pt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setBuyNowOpen(false);
+                    navigate('/orders');
+                  }}
+                >
+                  View in My Orders
+                </Button>
+                <Button
+                  variant="primary"
+                  loading={buyingNow}
+                  leftIcon={<CreditCard className="w-4 h-4" />}
+                  onClick={async () => {
+                    setBuyingNow(true);
+                    try {
+                      const res = await apiRequest<{
+                        message: string;
+                        order: typeof activeOrder;
+                      }>(`/purchases/${activeOrder.reference}/verify-payment`, {
+                        method: 'POST',
+                      });
+                      setActiveOrder(res.order);
+                      setData((prev) =>
+                        prev
+                          ? { ...prev, listing: { ...prev.listing, status: 'sold' } }
+                          : null,
+                      );
+                      pushToast({
+                        type: 'success',
+                        title: 'Payment Verified — Purchase Confirmed!',
+                        message: res.message,
+                      });
+                    } catch (err) {
+                      pushToast({
+                        type: 'error',
+                        title: 'Payment Verification Failed',
+                        message: err instanceof Error ? err.message : 'Try again.',
+                      });
+                    } finally {
+                      setBuyingNow(false);
+                    }
+                  }}
+                >
+                  Verify & Confirm Payment
+                </Button>
+              </div>
+            ) : (
+              <div className="flex justify-end gap-2">
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setBuyNowOpen(false);
+                    navigate('/orders');
+                  }}
+                >
+                  Go to My Orders ({activeOrder.reference})
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Price & Offer Monitoring Modal (Module 7) */}
+      <Modal
+        open={priceWatchOpen}
+        onClose={() => setPriceWatchOpen(false)}
+        title="Monitor Vehicle Price & Offer Updates"
+        description={`Current asking price: ${formatKobo(listing.priceKobo)}`}
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setSavingWatch(true);
+            try {
+              await apiRequest(`/listings/${listing.id}/watch-price`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  targetPriceKobo:
+                    targetPriceNaira && Number(targetPriceNaira) > 0
+                      ? nairaToKobo(Number(targetPriceNaira))
+                      : null,
+                  notifyAnyDrop: true,
+                  notifyOffers: true,
+                }),
+              });
+              setWatchingPrice(true);
+              setPriceWatchOpen(false);
+              pushToast({
+                type: 'success',
+                title: 'Price Monitoring Active',
+                message: 'We will alert you as soon as the seller reduces the price on this vehicle.',
+              });
+            } catch (err) {
+              pushToast({
+                type: 'error',
+                title: 'Could Not Save Alert',
+                message: err instanceof Error ? err.message : 'Try again.',
+              });
+            } finally {
+              setSavingWatch(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <Input
+            label="Target Price Alert Threshold in NGN (Optional)"
+            type="number"
+            value={targetPriceNaira}
+            onChange={(e) => setTargetPriceNaira(e.target.value)}
+            leftAddon="₦"
+            placeholder="Leave blank to get alerted on ANY price reduction"
+            helperText="Example: If listed at ₦65,000,000, enter your target budget or leave empty to catch every drop."
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setPriceWatchOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={savingWatch}>
+              Enable Price Alert
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       {/* Mobile Sticky Contact & Bidding Action Bar */}

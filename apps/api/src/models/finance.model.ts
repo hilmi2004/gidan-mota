@@ -78,7 +78,7 @@ export interface IPayment extends Document {
   userId: Types.ObjectId;
   reference: string;
   idempotencyKey: string;
-  purpose: 'bidding_deposit' | 'promotion' | 'dealer_subscription' | 'auction_fee';
+  purpose: 'bidding_deposit' | 'promotion' | 'dealer_subscription' | 'auction_fee' | 'vehicle_purchase';
   amountKobo: number;
   status: 'pending' | 'success' | 'failed' | 'refunded';
   provider: 'mock' | 'paystack';
@@ -94,7 +94,7 @@ const PaymentSchema = new Schema<IPayment>(
     idempotencyKey: { type: String, required: true, unique: true },
     purpose: {
       type: String,
-      enum: ['bidding_deposit', 'promotion', 'dealer_subscription', 'auction_fee'],
+      enum: ['bidding_deposit', 'promotion', 'dealer_subscription', 'auction_fee', 'vehicle_purchase'],
       required: true,
     },
     amountKobo: { type: Number, required: true },

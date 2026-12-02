@@ -18,10 +18,18 @@ import {
   SettlementModel,
   UserModel,
   VehicleDocumentModel,
+  VehicleLotModel,
+  LotParticipationModel,
+  PurchaseOrderModel,
+  VehicleVerificationModel,
   VehicleModel,
   WalletAccountModel,
   WalletTransactionModel,
 } from '../models/index.js';
+import {
+  classifyVehiclePreferences,
+  inferDefaultDrivetrain,
+} from '../modules/listings/discovery.service.js';
 import { logger } from '../config/logger.js';
 
 const CAR_PHOTOS = [
@@ -158,6 +166,10 @@ export async function runSeed(): Promise<{
     ConversationModel.deleteMany({}),
     MessageModel.deleteMany({}),
     ReviewModel.deleteMany({}),
+    VehicleLotModel.deleteMany({}),
+    LotParticipationModel.deleteMany({}),
+    PurchaseOrderModel.deleteMany({}),
+    VehicleVerificationModel.deleteMany({}),
     SettlementModel.deleteMany({}),
     ConfigEntryModel.deleteMany({}),
   ]);
@@ -400,6 +412,12 @@ export async function runSeed(): Promise<{
       fuelType: item.fuelType,
       bodyType: item.bodyType,
       driveSide: 'lhd',
+      drivetrain: inferDefaultDrivetrain({
+        make: item.make,
+        model: item.model,
+        trim: item.trim,
+        bodyType: item.bodyType,
+      }),
       engineSize: item.bodyType === 'suv' ? '3.5L V6' : '2.5L 4-Cylinder',
       exteriorColor: item.exteriorColor,
       interiorColor: 'Black Leather',
@@ -409,6 +427,14 @@ export async function runSeed(): Promise<{
       ...(vin ? { vin } : {}),
       customsStatus: item.customsReviewed ? 'yes' : 'unsure',
       accidentHistory: 'none',
+      preferences: classifyVehiclePreferences({
+        make: item.make,
+        model: item.model,
+        trim: item.trim,
+        bodyType: item.bodyType,
+        fuelType: item.fuelType,
+        priceKobo: nairaToKobo(item.priceNaira),
+      }),
       priceKobo: nairaToKobo(item.priceNaira),
       negotiable: item.negotiable,
       swapAccepted: i % 4 === 0,
@@ -688,6 +714,169 @@ export async function runSeed(): Promise<{
     rating: 5,
     comment: 'Inspected the Camry XSE at Berger Prime Auto Mart. VIN and customs papers matched 100%. Transparent dealer.',
   });
+
+  // 6. Seed Dedicated Salvage, Accident-Damaged & Scrap Listings (Isolated from Roadworthy Search)
+  const salvageSeedItems = [
+    {
+      make: 'Toyota',
+      model: 'Camry',
+      trim: 'SE (Front Impact)',
+      year: 2018,
+      condition: 'accident_damaged' as const,
+      mileageKm: 72000,
+      transmission: 'automatic' as const,
+      fuelType: 'petrol' as const,
+      bodyType: 'sedan' as const,
+      state: 'Lagos',
+      lga: 'Ojodu Berger',
+      priceNaira: 6_200_000,
+      damageDetails: {
+        damageDescription:
+          'Front bumper, radiator support, and right headlamp damaged in low-speed collision. Engine and automatic gearbox intact and running.',
+        salvageClassification: 'repairable' as const,
+        drivable: true,
+        airbagsDeployed: false,
+      },
+    },
+    {
+      make: 'Mercedes-Benz',
+      model: 'GLK 350',
+      trim: '4MATIC Salvage',
+      year: 2014,
+      condition: 'salvage' as const,
+      mileageKm: 114000,
+      transmission: 'automatic' as const,
+      fuelType: 'petrol' as const,
+      bodyType: 'suv' as const,
+      state: 'Abuja',
+      lga: 'Utako',
+      priceNaira: 5_400_000,
+      damageDetails: {
+        damageDescription:
+          'Rear quarter panel structural impact and deployed curtain airbags. Complete V6 powertrain, transfer case, and interior electronics intact for rebuild or salvage.',
+        salvageClassification: 'salvage_only' as const,
+        drivable: false,
+        airbagsDeployed: true,
+      },
+    },
+    {
+      make: 'Honda',
+      model: 'Accord',
+      trim: 'EX-L Donor Shell',
+      year: 2013,
+      condition: 'scrap_parts_only' as const,
+      mileageKm: 168000,
+      transmission: 'automatic' as const,
+      fuelType: 'petrol' as const,
+      bodyType: 'sedan' as const,
+      state: 'Lagos',
+      lga: 'Alimosho',
+      priceNaira: 1_950_000,
+      damageDetails: {
+        damageDescription:
+          'Non-running flood/electrical write-off sold strictly for spare parts, body panels, alloy wheels, glass, and suspension dismantling.',
+        salvageClassification: 'parts_only' as const,
+        drivable: false,
+        airbagsDeployed: false,
+      },
+    },
+  ];
+
+  for (let sIdx = 0; sIdx < salvageSeedItems.length; sIdx++) {
+    const sItem = salvageSeedItems[sIdx]!;
+    const sTitle = `${sItem.year} ${sItem.make} ${sItem.model} ${sItem.trim}`;
+    const sSlug = `${sItem.year}-${sItem.make}-${sItem.model}-salvage-${sIdx + 1}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const sCover = CAR_PHOTOS[(sIdx + 5) % CAR_PHOTOS.length]!;
+    const sListing = await ListingModel.create({
+      sellerId: dealer1._id,
+      slug: sSlug,
+      title: sTitle,
+      category: 'salvage',
+      make: sItem.make,
+      model: sItem.model,
+      trim: sItem.trim,
+      year: sItem.year,
+      condition: sItem.condition,
+      mileageKm: sItem.mileageKm,
+      transmission: sItem.transmission,
+      fuelType: sItem.fuelType,
+      bodyType: sItem.bodyType,
+      driveSide: 'lhd',
+      drivetrain: 'fwd',
+      engineSize: '2.5L 4-Cylinder',
+      exteriorColor: 'Silver',
+      interiorColor: 'Black',
+      ownersCount: 1,
+      state: sItem.state,
+      lga: sItem.lga,
+      customsStatus: 'yes',
+      accidentHistory: 'salvage_title',
+      preferences: ['economy'],
+      damageDetails: sItem.damageDetails,
+      priceKobo: nairaToKobo(sItem.priceNaira),
+      negotiable: true,
+      swapAccepted: false,
+      description: `SALVAGE / DAMAGE DISCLOSURE: ${sItem.damageDetails.damageDescription}`,
+      features: ['Spare Parts / Rebuild Candidate'],
+      coverPhotoUrl: sCover,
+      badges: { vinChecked: false, customsReviewed: true, inspected: false },
+      status: 'active',
+    });
+
+    await ListingMediaModel.insertMany([
+      { listingId: sListing._id, sellerId: dealer1._id, url: sCover, angle: 'front', order: 0 },
+      {
+        listingId: sListing._id,
+        sellerId: dealer1._id,
+        url: CAR_PHOTOS[(sIdx + 6) % CAR_PHOTOS.length]!,
+        angle: 'damage',
+        order: 1,
+      },
+    ]);
+  }
+
+  // 7. Seed Sample Vehicle Lots (Module 6) using non-auction dealer listings
+  const lotCar1 = createdListings[1]!;
+  const lotCar2 = createdListings[6]!;
+  const lot1 = await VehicleLotModel.create({
+    lotNumber: 'LOT-2026-101',
+    title: 'Berger Prime Corporate Sedan Fleet Lot (2 Vehicles)',
+    description:
+      'Verified 2-car corporate sedan bundle (2018 Toyota Camry SE + 2017 Toyota Corolla LE Eco) with inspected Apapa Port customs clearance documents.',
+    createdBy: dealer1._id,
+    sellerId: dealer1._id,
+    saleMode: 'lot_offers',
+    status: 'active',
+    vehicles: [
+      { listingId: lotCar1._id, lotItemRef: 'LOT-2026-101-01' },
+      { listingId: lotCar2._id, lotItemRef: 'LOT-2026-101-02' },
+    ],
+    lotPriceKobo: nairaToKobo(28_500_000),
+    closesAt: new Date(nowMs + 5 * 86400 * 1000),
+    followers: [bidderChinedu._id],
+    history: [
+      {
+        event: 'lot.created',
+        actorId: dealer1._id,
+        statusTo: 'active',
+        notes: 'Published verified 2-vehicle corporate fleet lot.',
+        timestamp: new Date(),
+      },
+    ],
+  });
+
+  await Promise.all([
+    ListingModel.updateOne(
+      { _id: lotCar1._id },
+      { $set: { lotId: lot1._id, lotItemRef: 'LOT-2026-101-01' } },
+    ),
+    ListingModel.updateOne(
+      { _id: lotCar2._id },
+      { $set: { lotId: lot1._id, lotItemRef: 'LOT-2026-101-02' } },
+    ),
+  ]);
 
   logger.info(
     {

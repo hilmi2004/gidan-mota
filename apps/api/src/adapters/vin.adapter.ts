@@ -11,6 +11,10 @@ export interface DecodedVinInfo {
   year: number;
   bodyClass?: string;
   engineInfo?: string;
+  driveType?: string;
+  fuelTypePrimary?: string;
+  plantCountry?: string;
+  manufacturer?: string;
   provider: 'mock' | 'nhtsa';
 }
 
@@ -194,6 +198,10 @@ export class NhtsaVinAdapter implements VinAdapter {
           BodyClass?: string;
           DisplacementL?: string;
           EngineCylinders?: string;
+          DriveType?: string;
+          FuelTypePrimary?: string;
+          PlantCountry?: string;
+          Manufacturer?: string;
         }>;
       };
       const row = data.Results?.[0];
@@ -208,8 +216,14 @@ export class NhtsaVinAdapter implements VinAdapter {
         make: row.Make,
         model: row.Model || 'Unknown',
         year: Number(row.ModelYear) || 2018,
-        bodyClass: row.BodyClass,
-        engineInfo: row.DisplacementL ? `${row.DisplacementL}L` : undefined,
+        bodyClass: row.BodyClass || undefined,
+        engineInfo: row.DisplacementL
+          ? `${row.DisplacementL}L${row.EngineCylinders ? ` ${row.EngineCylinders}-Cyl` : ''}`
+          : undefined,
+        driveType: row.DriveType || undefined,
+        fuelTypePrimary: row.FuelTypePrimary || undefined,
+        plantCountry: row.PlantCountry || undefined,
+        manufacturer: row.Manufacturer || undefined,
         provider: 'nhtsa',
       };
     } catch (err) {

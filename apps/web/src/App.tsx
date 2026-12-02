@@ -21,6 +21,10 @@ import { PublicProfilePage } from './pages/profile/PublicProfilePage';
 import { DealerStorefrontPage } from './pages/dealer/DealerStorefrontPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { DesignSystemPage } from './pages/_design/DesignSystemPage';
+import { VehicleVerificationPage } from './pages/verification/VehicleVerificationPage';
+import { OrdersPage } from './pages/orders/OrdersPage';
+import { LotsPage } from './pages/lots/LotsPage';
+import { LotDetailPage } from './pages/lots/LotDetailPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -48,6 +52,10 @@ export const App: React.FC = () => {
               <Route path="/sell" element={<CreateListingWizardPage />} />
               <Route path="/favorites" element={<FavoritesPage />} />
               <Route path="/compare" element={<ComparePage />} />
+              <Route path="/verify" element={<VehicleVerificationPage />} />
+              <Route path="/orders" element={<OrdersPage />} />
+              <Route path="/lots" element={<LotsPage />} />
+              <Route path="/lots/:id" element={<LotDetailPage />} />
               <Route path="/chat" element={<ChatPage />} />
               <Route path="/dashboard" element={<SellerDashboardPage />} />
               <Route path="/notifications" element={<NotificationsPage />} />

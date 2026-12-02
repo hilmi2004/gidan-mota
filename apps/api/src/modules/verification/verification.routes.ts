@@ -1,7 +1,12 @@
 import mongoose from 'mongoose';
 import { Router, type IRouter } from 'express';
 import { z } from 'zod';
-import { formatKobo, validateVinFormat } from '@autodey/shared';
+import {
+  SALVAGE_CONDITIONS,
+  VehicleVerificationRequestSchema,
+  formatKobo,
+  validateVinFormat,
+} from '@autodey/shared';
 import {
   requireAuth,
   requireRoles,
@@ -13,14 +18,92 @@ import {
   ListingModel,
   SavedSearchModel,
   UserModel,
+  VehicleComparisonModel,
   VehicleDocumentModel,
+  VehicleVerificationModel,
   type IListing,
 } from '../../models/index.js';
 import { customsVerificationAdapter, vinAdapter } from '../../adapters/index.js';
 import { computeFairPriceInsight } from '../listings/moderation.service.js';
+import { classifyVehiclePreferences, inferDefaultDrivetrain } from '../listings/discovery.service.js';
 import { dispatchNotification } from '../notifications/notifications.service.js';
+import { runComprehensiveVehicleVerification } from './verification.service.js';
 
 export const verificationRouter: IRouter = Router();
+
+// ============================================================================
+// COMPREHENSIVE VEHICLE VERIFICATION & AUTHENTICITY SERVICE (MODULE 1)
+// ============================================================================
+verificationRouter.post(
+  '/verifications/check',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const parsed = VehicleVerificationRequestSchema.parse(req.body);
+    const result = await runComprehensiveVehicleVerification({
+      userId: req.user!.sub,
+      vin: parsed.vin,
+      listingId: parsed.listingId,
+      customsReferenceNumber: parsed.customsReferenceNumber,
+      ip: req.ip,
+    });
+
+    res.status(201).json({
+      verification: result.verification,
+      matchedListing: result.matchedListing,
+    });
+  }),
+);
+
+verificationRouter.get(
+  '/verifications/history',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const isAdmin =
+      req.user!.roles.includes('admin') || req.user!.roles.includes('moderator');
+    const filter =
+      isAdmin && req.query.all === 'true' ? {} : { requestedBy: req.user!.sub };
+
+    const records = await VehicleVerificationModel.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .populate('listingId', 'title slug state priceKobo status')
+      .lean();
+
+    res.json({ verifications: records });
+  }),
+);
+
+verificationRouter.get(
+  '/verifications/:id',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id);
+    if (!mongoose.isValidObjectId(id)) {
+      throw AppError.badRequest('INVALID_ID', 'Invalid verification record ID.');
+    }
+
+    const record = await VehicleVerificationModel.findById(id)
+      .populate('listingId', 'title slug state priceKobo status')
+      .lean();
+
+    if (!record) {
+      throw AppError.notFound('VERIFICATION_NOT_FOUND', 'Verification record not found.');
+    }
+
+    const isOwner = String(record.requestedBy) === req.user!.sub;
+    const isAdmin =
+      req.user!.roles.includes('admin') || req.user!.roles.includes('moderator');
+
+    if (!isOwner && !isAdmin) {
+      throw AppError.forbidden(
+        'FORBIDDEN',
+        'You do not have permission to view another user’s verification report.',
+      );
+    }
+
+    res.json({ verification: record });
+  }),
+);
 
 const DecodeVinSchema = z.object({
   vin: z.string().min(11).max(20),
@@ -329,7 +412,21 @@ const CreateSavedSearchSchema = z.object({
     make: z.string().optional(),
     model: z.string().optional(),
     state: z.string().optional(),
-    condition: z.enum(['brand_new', 'foreign_used', 'nigerian_used']).optional(),
+    condition: z
+      .enum([
+        'brand_new',
+        'foreign_used',
+        'nigerian_used',
+        'accident_damaged',
+        'salvage',
+        'scrap_parts_only',
+      ])
+      .optional(),
+    bodyTypes: z.array(z.string()).optional(),
+    preferences: z.array(z.string()).optional(),
+    transmission: z.string().optional(),
+    fuelType: z.string().optional(),
+    salvageOnly: z.boolean().optional(),
     minPriceKobo: z.number().int().nonnegative().optional(),
     maxPriceKobo: z.number().int().positive().optional(),
     minYear: z.number().int().optional(),
@@ -430,8 +527,42 @@ export async function dispatchSavedSearchAlertsForListing(
     ) {
       continue;
     }
+    const isListingSalvage = (SALVAGE_CONDITIONS as readonly string[]).includes(listing.condition);
+    if (f.salvageOnly === true && !isListingSalvage) {
+      continue;
+    }
+    if (f.salvageOnly !== true && !f.condition && isListingSalvage) {
+      continue;
+    }
     if (typeof f.condition === 'string' && f.condition && f.condition !== listing.condition) {
       continue;
+    }
+    if (Array.isArray(f.bodyTypes) && f.bodyTypes.length > 0) {
+      if (!f.bodyTypes.includes(listing.bodyType)) continue;
+    }
+    if (typeof f.transmission === 'string' && f.transmission && f.transmission !== listing.transmission) {
+      continue;
+    }
+    if (typeof f.fuelType === 'string' && f.fuelType && f.fuelType !== listing.fuelType) {
+      continue;
+    }
+    if (Array.isArray(f.preferences) && f.preferences.length > 0) {
+      const listingPrefs =
+        listing.preferences && listing.preferences.length > 0
+          ? listing.preferences
+          : classifyVehiclePreferences({
+              make: listing.make,
+              model: listing.model,
+              trim: listing.trim,
+              bodyType: listing.bodyType,
+              fuelType: listing.fuelType,
+              drivetrain: listing.drivetrain,
+              priceKobo: listing.priceKobo,
+            });
+      const hasAnyPref = f.preferences.some((p) =>
+        listingPrefs.includes(p as (typeof listingPrefs)[number]),
+      );
+      if (!hasAnyPref) continue;
     }
     if (typeof f.minPriceKobo === 'number' && listing.priceKobo < f.minPriceKobo) {
       continue;
@@ -457,7 +588,7 @@ export async function dispatchSavedSearchAlertsForListing(
 
     await dispatchNotification({
       userId: String(s.userId),
-      type: 'new_message',
+      type: 'saved_search_match',
       title: `Saved Search Match: ${s.name}`,
       body: `${listing.title} (${formatKobo(listing.priceKobo)}) in ${listing.lga}, ${listing.state} just went live.`,
       actionUrl: `/cars/${listing.state.toLowerCase()}/${listing.slug}`,
@@ -481,8 +612,46 @@ verificationRouter.post(
 );
 
 // ============================================================================
-// 3-CAR SIDE-BY-SIDE COMPARE ENDPOINT
+// SIDE-BY-SIDE COMPARE ENDPOINT (UP TO 4 VEHICLES + PERSISTED USER LIST)
 // ============================================================================
+verificationRouter.get(
+  '/comparisons/me',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const doc = await VehicleComparisonModel.findOne({ userId: req.user!.sub }).lean();
+    res.json({
+      listingIds: (doc?.listingIds ?? []).map((id) => String(id)),
+    });
+  }),
+);
+
+verificationRouter.put(
+  '/comparisons/me',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { listingIds } = z
+      .object({
+        listingIds: z.array(z.string()).max(4),
+      })
+      .parse(req.body);
+
+    const validObjectIds = Array.from(new Set(listingIds))
+      .filter((id) => mongoose.isValidObjectId(id))
+      .slice(0, 4)
+      .map((id) => new mongoose.Types.ObjectId(id));
+
+    const updated = await VehicleComparisonModel.findOneAndUpdate(
+      { userId: req.user!.sub },
+      { $set: { listingIds: validObjectIds } },
+      { upsert: true, new: true },
+    ).lean();
+
+    res.json({
+      listingIds: (updated?.listingIds ?? []).map((id) => String(id)),
+    });
+  }),
+);
+
 verificationRouter.get(
   '/compare',
   asyncHandler(async (req, res) => {
@@ -490,7 +659,7 @@ verificationRouter.get(
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-      .slice(0, 3);
+      .slice(0, 4);
 
     if (rawIds.length === 0) {
       res.json({ vehicles: [] });
@@ -523,6 +692,19 @@ verificationRouter.get(
             : Promise.resolve(null),
         ]);
 
+        const effectivePrefs =
+          listing.preferences && listing.preferences.length > 0
+            ? listing.preferences
+            : classifyVehiclePreferences({
+                make: listing.make,
+                model: listing.model,
+                trim: listing.trim,
+                bodyType: listing.bodyType,
+                fuelType: listing.fuelType,
+                drivetrain: listing.drivetrain,
+                priceKobo: listing.priceKobo,
+              });
+
         return {
           id: String(listing._id),
           slug: listing.slug,
@@ -537,11 +719,21 @@ verificationRouter.get(
           fuelType: listing.fuelType,
           bodyType: listing.bodyType,
           driveSide: listing.driveSide,
+          drivetrain:
+            listing.drivetrain ||
+            inferDefaultDrivetrain({
+              make: listing.make,
+              model: listing.model,
+              trim: listing.trim,
+              bodyType: listing.bodyType,
+            }),
           engineSize: listing.engineSize,
           exteriorColor: listing.exteriorColor,
           interiorColor: listing.interiorColor,
           ownersCount: listing.ownersCount,
           accidentHistory: listing.accidentHistory,
+          damageDetails: listing.damageDetails ?? null,
+          preferences: effectivePrefs,
           customsStatus: listing.customsStatus,
           vin: listing.vin,
           state: listing.state,
@@ -552,6 +744,8 @@ verificationRouter.get(
           features: listing.features,
           coverPhotoUrl: listing.coverPhotoUrl,
           badges: listing.badges,
+          status: listing.status,
+          lotItemRef: listing.lotItemRef ?? null,
           fairPrice,
           seller: seller
             ? {

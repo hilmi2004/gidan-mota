@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Camera,
@@ -14,7 +15,9 @@ import {
 } from 'lucide-react';
 import {
   NIGERIA_STATES_LGAS,
+  SALVAGE_CONDITIONS,
   VEHICLE_CATALOG,
+  VEHICLE_PREFERENCE_CATALOG,
   nairaToKobo,
   validateVinFormat,
 } from '@autodey/shared';
@@ -78,19 +81,51 @@ export const CreateListingWizardPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
 
   // Step 1: Category & Identity
-  const [category, setCategory] = useState<'cars' | 'suvs' | 'buses_vans' | 'trucks' | 'motorcycles'>('cars');
+  const [category, setCategory] = useState<
+    'cars' | 'suvs' | 'buses_vans' | 'trucks' | 'motorcycles' | 'salvage'
+  >('cars');
   const [make, setMake] = useState('Toyota');
   const [model, setModel] = useState('Camry');
   const [trim, setTrim] = useState('XSE V6');
   const [year, setYear] = useState(2018);
-  const [condition, setCondition] = useState<'foreign_used' | 'nigerian_used' | 'brand_new'>('foreign_used');
+  const [condition, setCondition] = useState<
+    | 'foreign_used'
+    | 'nigerian_used'
+    | 'brand_new'
+    | 'accident_damaged'
+    | 'salvage'
+    | 'scrap_parts_only'
+  >('foreign_used');
   const [vin, setVin] = useState('');
+
+  // Salvage / Damage Disclosure (Module 5)
+  const [salvageClassification, setSalvageClassification] = useState<
+    'repairable' | 'salvage_only' | 'parts_only'
+  >('repairable');
+  const [drivable, setDrivable] = useState(false);
+  const [airbagsDeployed, setAirbagsDeployed] = useState(false);
+  const [damageDescription, setDamageDescription] = useState('');
 
   // Step 2: Specs & Location
   const [mileageKm, setMileageKm] = useState(62000);
   const [transmission, setTransmission] = useState<'automatic' | 'manual' | 'cvt'>('automatic');
-  const [fuelType, setFuelType] = useState<'petrol' | 'diesel' | 'hybrid'>('petrol');
-  const [bodyType, setBodyType] = useState<'sedan' | 'suv' | 'hatchback' | 'pickup' | 'minivan' | 'bus' | 'motorcycle'>('sedan');
+  const [fuelType, setFuelType] = useState<'petrol' | 'diesel' | 'hybrid' | 'electric' | 'cng'>('petrol');
+  const [bodyType, setBodyType] = useState<
+    | 'sedan'
+    | 'suv'
+    | 'crossover'
+    | 'hatchback'
+    | 'coupe'
+    | 'convertible'
+    | 'wagon'
+    | 'pickup'
+    | 'minivan'
+    | 'bus'
+    | 'motorcycle'
+  >('sedan');
+  const [drivetrain, setDrivetrain] = useState<'fwd' | 'rwd' | 'awd' | '4wd'>('fwd');
+  const [engineSize, setEngineSize] = useState('3.5L V6');
+  const [preferences, setPreferences] = useState<string[]>(['family']);
   const [exteriorColor, setExteriorColor] = useState('Pearl White');
   const [customsStatus, setCustomsStatus] = useState<'yes' | 'no' | 'unsure'>('yes');
   const [accidentHistory, setAccidentHistory] = useState<'none' | 'minor_repaired' | 'major_repaired' | 'unknown'>('none');
@@ -123,6 +158,13 @@ export const CreateListingWizardPage: React.FC = () => {
   const makeCatalog = VEHICLE_CATALOG.find((v) => v.make === make) ?? VEHICLE_CATALOG[0]!;
   const lgasForState = NIGERIA_STATES_LGAS[stateName] ?? ['Central'];
   const vinCheck = vin.trim() ? validateVinFormat(vin) : null;
+  const isSalvageCondition =
+    (SALVAGE_CONDITIONS as readonly string[]).includes(condition) || category === 'salvage';
+  const minPhotosRequired = isSalvageCondition
+    ? 2
+    : category === 'cars' || category === 'suvs'
+      ? 6
+      : 1;
 
   const hasPhoneWarning = /(?:\+?234|0)[789][01]\d[\d\s-]{7,10}/.test(description);
 
@@ -175,11 +217,22 @@ export const CreateListingWizardPage: React.FC = () => {
   };
 
   const handleSubmitListing = async (isDraft: boolean) => {
-    if (!isDraft && (category === 'cars' || category === 'suvs') && photos.length < 6) {
+    if (isSalvageCondition && damageDescription.trim().length < 10) {
       pushToast({
         type: 'error',
-        title: 'Minimum 6 Photos Required',
-        message: 'Add at least 6 guided-angle photos (or tap Fill 6 Sample Angles) to publish.',
+        title: 'Damage Disclosure Required',
+        message:
+          'Salvage, accident-damaged, and scrap/parts vehicles require a clear damage disclosure (at least 10 characters).',
+      });
+      setStep(1);
+      return;
+    }
+
+    if (!isDraft && photos.length < minPhotosRequired) {
+      pushToast({
+        type: 'error',
+        title: `Minimum ${minPhotosRequired} Photos Required`,
+        message: `Add at least ${minPhotosRequired} photos (or tap Fill 6 Sample Car Angles) to publish.`,
       });
       setStep(3);
       return;
@@ -203,29 +256,45 @@ export const CreateListingWizardPage: React.FC = () => {
               },
             ];
 
+      const effectiveCondition =
+        category === 'salvage' && !(SALVAGE_CONDITIONS as readonly string[]).includes(condition)
+          ? 'salvage'
+          : condition;
+
       const res = await apiRequest<{
         message: string;
         listing: { slug: string; status: string };
       }>('/listings', {
         method: 'POST',
         body: JSON.stringify({
-          category,
+          category: isSalvageCondition ? 'salvage' : category,
           make,
           model,
           trim: trim || undefined,
           year: Number(year),
-          condition,
+          condition: effectiveCondition,
           mileageKm: Number(mileageKm),
           transmission,
           fuelType,
           bodyType,
+          drivetrain,
+          engineSize: engineSize.trim() || undefined,
+          preferences,
           driveSide: 'lhd',
           exteriorColor,
           state: stateName,
           lga,
           vin: vin.trim() || undefined,
           customsStatus,
-          accidentHistory,
+          accidentHistory: isSalvageCondition ? 'major_repaired' : accidentHistory,
+          damageDetails: isSalvageCondition
+            ? {
+                damageDescription: damageDescription.trim(),
+                salvageClassification,
+                drivable,
+                airbagsDeployed,
+              }
+            : undefined,
           priceKobo: nairaToKobo(Number(priceNaira)),
           negotiable,
           swapAccepted,
@@ -305,24 +374,46 @@ export const CreateListingWizardPage: React.FC = () => {
             <Select
               label="Category"
               value={category}
-              onChange={(e) => setCategory(e.target.value as typeof category)}
+              onChange={(e) => {
+                const nextCat = e.target.value as typeof category;
+                setCategory(nextCat);
+                if (nextCat === 'salvage' && !(SALVAGE_CONDITIONS as readonly string[]).includes(condition)) {
+                  setCondition('salvage');
+                }
+              }}
               options={[
                 { value: 'cars', label: 'Cars & Saloons' },
-                { value: 'suvs', label: 'SUVs & 4x4s' },
+                { value: 'suvs', label: 'SUVs, Crossovers & 4x4s' },
                 { value: 'buses_vans', label: 'Buses, Hiace & Minivans' },
                 { value: 'trucks', label: 'Pickups & Trucks' },
                 { value: 'motorcycles', label: 'Motorcycles & Dispatch Bikes' },
+                { value: 'salvage', label: 'Salvage, Accident & Spare Parts' },
               ]}
             />
 
             <Select
               label="Condition"
               value={condition}
-              onChange={(e) => setCondition(e.target.value as typeof condition)}
+              onChange={(e) => {
+                const nextCond = e.target.value as typeof condition;
+                setCondition(nextCond);
+                if ((SALVAGE_CONDITIONS as readonly string[]).includes(nextCond)) {
+                  setCategory('salvage');
+                  if (nextCond === 'scrap_parts_only') {
+                    setSalvageClassification('parts_only');
+                    setDrivable(false);
+                  }
+                } else if (category === 'salvage') {
+                  setCategory('cars');
+                }
+              }}
               options={[
                 { value: 'foreign_used', label: 'Foreign Used (Tokunbo)' },
                 { value: 'nigerian_used', label: 'Nigerian Used' },
                 { value: 'brand_new', label: 'Brand New' },
+                { value: 'accident_damaged', label: 'Accident-Damaged (Repairable)' },
+                { value: 'salvage', label: 'Salvage Vehicle' },
+                { value: 'scrap_parts_only', label: 'Scrap / Spare Parts Only' },
               ]}
             />
 
@@ -362,6 +453,72 @@ export const CreateListingWizardPage: React.FC = () => {
               tabular
             />
           </div>
+
+          {isSalvageCondition && (
+            <div className="rounded-card border-2 border-red-500/40 bg-red-500/5 p-4 space-y-3.5">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-bold text-red-700 dark:text-red-400">
+                    Mandatory Salvage / Damage Disclosure
+                  </h3>
+                  <p className="text-xs text-ink-secondary">
+                    Salvage, accident-damaged, and parts-only vehicles are isolated from standard
+                    roadworthy searches and must disclose all structural, mechanical, or flood damage.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <Select
+                  label="Salvage Classification"
+                  value={salvageClassification}
+                  onChange={(e) =>
+                    setSalvageClassification(e.target.value as typeof salvageClassification)
+                  }
+                  options={[
+                    { value: 'repairable', label: 'Repairable (Body / Mechanical Project)' },
+                    { value: 'salvage_only', label: 'Salvage Title / Heavy Damage' },
+                    { value: 'parts_only', label: 'Dismantling / Spare Parts Only' },
+                  ]}
+                />
+
+                <div className="flex flex-col justify-center gap-2 pt-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={drivable}
+                      onChange={(e) => setDrivable(e.target.checked)}
+                      className="rounded border-line text-brand-600 focus:ring-brand-500"
+                    />
+                    <span>Vehicle starts &amp; drives under its own power</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={airbagsDeployed}
+                      onChange={(e) => setAirbagsDeployed(e.target.checked)}
+                      className="rounded border-line text-red-600 focus:ring-red-500"
+                    />
+                    <span>Airbags were deployed</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-ink">
+                  Detailed Damage Disclosure (Required — min 10 characters)
+                </label>
+                <textarea
+                  rows={3}
+                  value={damageDescription}
+                  onChange={(e) => setDamageDescription(e.target.value)}
+                  placeholder="Describe exact impact points, engine/gearbox state, missing components, or flood exposure..."
+                  className="w-full rounded-control bg-surface border border-line p-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="pt-2 border-t border-line space-y-2">
             <div className="flex flex-col sm:flex-row gap-2 items-end">
@@ -487,6 +644,8 @@ export const CreateListingWizardPage: React.FC = () => {
                 { value: 'petrol', label: 'Petrol' },
                 { value: 'diesel', label: 'Diesel' },
                 { value: 'hybrid', label: 'Hybrid' },
+                { value: 'electric', label: 'Electric (EV)' },
+                { value: 'cng', label: 'CNG / Bi-Fuel' },
               ]}
             />
 
@@ -497,12 +656,35 @@ export const CreateListingWizardPage: React.FC = () => {
               options={[
                 { value: 'sedan', label: 'Sedan / Saloon' },
                 { value: 'suv', label: 'SUV / 4x4' },
-                { value: 'pickup', label: 'Pickup Truck' },
-                { value: 'bus', label: 'Bus / Hiace' },
-                { value: 'minivan', label: 'Minivan / Sienna' },
+                { value: 'crossover', label: 'Crossover / Compact SUV' },
                 { value: 'hatchback', label: 'Hatchback' },
+                { value: 'coupe', label: 'Coupe' },
+                { value: 'convertible', label: 'Convertible' },
+                { value: 'wagon', label: 'Station Wagon' },
+                { value: 'pickup', label: 'Pickup Truck' },
+                { value: 'minivan', label: 'Minivan / Sienna' },
+                { value: 'bus', label: 'Bus / Hiace' },
                 { value: 'motorcycle', label: 'Motorcycle' },
               ]}
+            />
+
+            <Select
+              label="Drivetrain"
+              value={drivetrain}
+              onChange={(e) => setDrivetrain(e.target.value as typeof drivetrain)}
+              options={[
+                { value: 'fwd', label: 'FWD (Front-Wheel Drive)' },
+                { value: 'awd', label: 'AWD (All-Wheel Drive)' },
+                { value: '4wd', label: '4WD / 4x4' },
+                { value: 'rwd', label: 'RWD (Rear-Wheel Drive)' },
+              ]}
+            />
+
+            <Input
+              label="Engine Capacity / Spec"
+              value={engineSize}
+              onChange={(e) => setEngineSize(e.target.value)}
+              placeholder="e.g. 2.5L I4, 3.5L V6, 4.6L V8"
             />
 
             <Input
@@ -554,6 +736,29 @@ export const CreateListingWizardPage: React.FC = () => {
 
           <div className="space-y-2 pt-2 border-t border-line">
             <label className="block text-xs font-medium text-ink-secondary">
+              Smart Discovery Style Tags (Helps Budget Buyers Match Your Car)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {VEHICLE_PREFERENCE_CATALOG.map((pref) => {
+                const active = preferences.includes(pref.id);
+                return (
+                  <Chip
+                    key={pref.id}
+                    label={pref.label}
+                    active={active}
+                    onClick={() =>
+                      setPreferences((prev) =>
+                        active ? prev.filter((p) => p !== pref.id) : [...prev, pref.id],
+                      )
+                    }
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-line">
+            <label className="block text-xs font-medium text-ink-secondary">
               Vehicle Features Checklist
             </label>
             <div className="flex flex-wrap gap-2">
@@ -600,7 +805,7 @@ export const CreateListingWizardPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-ink">
-                Step 3: Guided Vehicle Angles ({photos.length} / 6 minimum)
+                Step 3: Guided Vehicle Angles ({photos.length} / {minPhotosRequired} minimum)
               </h2>
               <p className="text-xs text-ink-secondary">
                 Photos are automatically compressed to WebP on your phone before upload to save
@@ -788,7 +993,16 @@ export const CreateListingWizardPage: React.FC = () => {
                   alt="Preview"
                   className="w-full h-full object-cover"
                 />
-                <div className="absolute top-2.5 left-2.5 flex gap-1">
+                <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1">
+                  {isSalvageCondition && (
+                    <Badge variant="salvage_warning">
+                      {condition === 'scrap_parts_only'
+                        ? 'Scrap / Parts Only'
+                        : condition === 'accident_damaged'
+                          ? 'Accident-Damaged'
+                          : 'Salvage Vehicle'}
+                    </Badge>
+                  )}
                   {vinCheck?.valid && <Badge variant="vin_checked" />}
                 </div>
               </div>

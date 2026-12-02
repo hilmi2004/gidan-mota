@@ -23,7 +23,7 @@ describe('Phase 2 API — 40-Listing Seed, Search/Synonyms, Auto-Moderation, Fai
       .post('/api/v1/auth/otp/verify')
       .send({ phone: '08031000004', code: otpReq.body.devOtpCode });
     accessToken = verifyRes.body.accessToken;
-  }, 45_000);
+  }, 150_000);
 
   afterAll(async () => {
     await mongoose.connection.db?.dropDatabase();

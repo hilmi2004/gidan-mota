@@ -113,7 +113,23 @@ const EnvSchema = z.object({
   CUSTOMS_VERIFICATION_PROVIDER: z
     .string()
     .optional()
-    .transform((v): 'manual_admin' | 'mock' => (v === 'mock' ? 'mock' : 'manual_admin')),
+    .transform((v): 'manual_admin' | 'authorized_ncs' | 'mock' => {
+      if (v === 'mock') return 'mock';
+      if (v === 'authorized_ncs' || (rawEnv.NCS_API_URL && rawEnv.NCS_API_KEY)) return 'authorized_ncs';
+      return 'manual_admin';
+    }),
+  NCS_API_URL: z.string().optional().default(''),
+  NCS_API_KEY: z.string().optional().default(''),
+  POLICE_VERIFICATION_PROVIDER: z
+    .string()
+    .optional()
+    .transform((v): 'unconfigured' | 'npf_cmr' => {
+      if (v === 'npf_cmr' && rawEnv.NPF_CMR_API_URL && rawEnv.NPF_CMR_API_KEY) return 'npf_cmr';
+      if (rawEnv.NPF_CMR_API_URL && rawEnv.NPF_CMR_API_KEY) return 'npf_cmr';
+      return 'unconfigured';
+    }),
+  NPF_CMR_API_URL: z.string().optional().default(''),
+  NPF_CMR_API_KEY: z.string().optional().default(''),
   MEDIA_PROVIDER: z.string().optional().transform((v): 'mock' | 'cloudinary' => (v === 'cloudinary' ? 'cloudinary' : 'mock')),
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
   CLOUDINARY_API_KEY: z.string().optional().default(''),

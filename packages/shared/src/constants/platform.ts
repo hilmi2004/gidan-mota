@@ -147,3 +147,48 @@ export const SAFE_INSPECTION_LOCATIONS: Record<string, string[]> = {
   ],
 };
 
+export const SALVAGE_CONDITIONS = ['accident_damaged', 'salvage', 'scrap_parts_only'] as const;
+
+export const VEHICLE_PREFERENCE_CATALOG = [
+  {
+    id: 'luxury',
+    label: 'Luxury & Executive',
+    description: 'Premium cabin, leather seating, executive ride comfort & flagship trims',
+  },
+  {
+    id: 'sporty',
+    label: 'Sporty & Performance',
+    description: 'Dynamic handling, turbo/V6/V8 powertrains, sport trims & coupes',
+  },
+  {
+    id: 'rugged',
+    label: 'Rugged & Off-Road',
+    description: 'High ground clearance, 4WD/AWD capability & durable suspension for Nigerian roads',
+  },
+  {
+    id: 'family',
+    label: 'Family-Oriented',
+    description: 'Spacious seating, 3-row SUVs/minivans, strong safety & boot capacity',
+  },
+  {
+    id: 'economy',
+    label: 'Economy & Fuel-Saver',
+    description: 'Low fuel consumption, affordable maintenance & reliable daily commuters',
+  },
+] as const;
+
+export const BODY_TYPE_CATALOG = [
+  { id: 'suv', label: 'SUV' },
+  { id: 'sedan', label: 'Saloon / Sedan' },
+  { id: 'hatchback', label: 'Hatchback' },
+  { id: 'crossover', label: 'Crossover' },
+  { id: 'pickup', label: 'Pickup Truck' },
+  { id: 'coupe', label: 'Coupe' },
+  { id: 'minivan', label: 'Minivan / MPV' },
+  { id: 'wagon', label: 'Station Wagon' },
+  { id: 'convertible', label: 'Convertible' },
+  { id: 'bus', label: 'Bus / Van' },
+  { id: 'truck', label: 'Heavy Truck' },
+  { id: 'motorcycle', label: 'Motorcycle' },
+] as const;
+

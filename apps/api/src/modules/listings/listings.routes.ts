@@ -3,10 +3,12 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import {
   BRAND_CONFIG,
   CreateListingSchema,
+  SALVAGE_CONDITIONS,
   formatKobo,
   maskBidderName,
   maskPhone,
   validateVinFormat,
+  type VehiclePreferenceType,
 } from '@autodey/shared';
 import { mediaAdapter } from '../../adapters/index.js';
 import { optionalAuth, requireAuth } from '../../middleware/auth.js';
@@ -22,6 +24,16 @@ import {
   VehicleDocumentModel,
 } from '../../models/index.js';
 import { computeFairPriceInsight, evaluateListingAutoModeration } from './moderation.service.js';
+import {
+  classifyVehiclePreferences,
+  discoverBudgetRecommendations,
+  inferDefaultDrivetrain,
+} from './discovery.service.js';
+import {
+  notifyListingUnavailable,
+  notifyPriceDropForListing,
+} from '../notifications/notifications.service.js';
+import { releaseExpiredReservations } from '../commerce/purchase.service.js';
 
 export const listingsRouter = Router();
 
@@ -91,6 +103,70 @@ listingsRouter.post('/media/mock-upload', requireAuth, (req: Request, res: Respo
 });
 
 // ============================================================================
+// BUDGET-BASED INTELLIGENT CAR DISCOVERY (MODULE 2)
+// ============================================================================
+listingsRouter.get(
+  '/discovery/recommendations',
+  optionalAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const {
+        minBudgetKobo,
+        maxBudgetKobo,
+        bodyTypes,
+        preferences,
+        yearMin,
+        yearMax,
+        transmission,
+        fuelType,
+        condition,
+        state,
+        includeNearbyAlternatives,
+        includeSalvage,
+        limit,
+      } = req.query as Record<string, string | undefined>;
+
+      const parsedBodyTypes = bodyTypes
+        ? bodyTypes
+            .split(',')
+            .map((b) => b.trim())
+            .filter(Boolean)
+        : [];
+      const parsedPrefs = preferences
+        ? (preferences
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean) as VehiclePreferenceType[])
+        : [];
+
+      const result = await discoverBudgetRecommendations({
+        minBudgetKobo: minBudgetKobo ? Number(minBudgetKobo) : undefined,
+        maxBudgetKobo: maxBudgetKobo ? Number(maxBudgetKobo) : undefined,
+        bodyTypes: parsedBodyTypes,
+        preferences: parsedPrefs,
+        yearMin: yearMin ? Number(yearMin) : undefined,
+        yearMax: yearMax ? Number(yearMax) : undefined,
+        transmission,
+        fuelType,
+        condition,
+        state,
+        includeNearbyAlternatives: includeNearbyAlternatives === 'true',
+        includeSalvage: includeSalvage === 'true',
+        viewerUserId: req.user?.sub,
+        limit: limit ? Number(limit) : 24,
+      });
+
+      res.status(200).json({
+        ...result,
+        serverTimeMs: Date.now(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// ============================================================================
 // SEARCH & DISCOVERY (GET /api/v1/listings and /api/v1/search)
 // ============================================================================
 async function handleSearchListings(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -109,6 +185,12 @@ async function handleSearchListings(req: Request, res: Response, next: NextFunct
       transmission,
       fuelType,
       bodyType,
+      bodyTypes,
+      preferences,
+      drivetrain,
+      salvageOnly,
+      includeSalvage,
+      includeNearbyAlternatives,
       state,
       lga,
       driveSide,
@@ -159,20 +241,59 @@ async function handleSearchListings(req: Request, res: Response, next: NextFunct
       query.$or = orClauses;
     }
 
-    if (category && category !== 'all') query.category = category;
+    if (category && category !== 'all' && category !== 'salvage') {
+      query.category = category;
+    }
     if (make && make !== 'All') {
       query.make = new RegExp(`^${make.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     }
     if (model && model !== 'All') {
       query.model = new RegExp(`^${model.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     }
-    if (condition && condition !== 'all') query.condition = condition;
+
+    // Salvage & Accident-Damaged isolation: exclude non-roadworthy listings unless explicitly requested
+    if (salvageOnly === 'true' || category === 'salvage') {
+      if (condition && condition !== 'all') {
+        query.condition = condition;
+      } else {
+        query.condition = { $in: [...SALVAGE_CONDITIONS] };
+      }
+    } else if (condition && condition !== 'all') {
+      query.condition = condition;
+    } else if (!query.condition && includeSalvage !== 'true' && !sellerId) {
+      query.condition = { $nin: [...SALVAGE_CONDITIONS] };
+    }
+
     if (transmission && transmission !== 'all') query.transmission = transmission;
     if (fuelType && fuelType !== 'all') query.fuelType = fuelType;
-    if (bodyType && bodyType !== 'all') query.bodyType = bodyType;
+
+    // Multi-select body types ('suv,crossover,sedan') or single bodyType
+    if (bodyTypes && bodyTypes.trim()) {
+      const list = bodyTypes
+        .split(',')
+        .map((b) => b.trim())
+        .filter((b) => b && b !== 'all');
+      if (list.length > 0) {
+        query.bodyType = { $in: list };
+      }
+    } else if (bodyType && bodyType !== 'all') {
+      query.bodyType = bodyType;
+    }
+
+    if (drivetrain && drivetrain !== 'all') query.drivetrain = drivetrain;
     if (driveSide && driveSide !== 'all') query.driveSide = driveSide;
     if (state && state !== 'All') query.state = state;
     if (lga && lga !== 'All') query.lga = lga;
+
+    const requestedPrefs = preferences
+      ? (preferences
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean) as VehiclePreferenceType[])
+      : [];
+    if (requestedPrefs.length > 0) {
+      query.preferences = { $in: requestedPrefs };
+    }
 
     if (yearMin || yearMax) {
       const yearCond: Record<string, number> = {};
@@ -184,7 +305,11 @@ async function handleSearchListings(req: Request, res: Response, next: NextFunct
     if (priceMinKobo || priceMaxKobo) {
       const priceCond: Record<string, number> = {};
       if (priceMinKobo) priceCond.$gte = Number(priceMinKobo);
-      if (priceMaxKobo) priceCond.$lte = Number(priceMaxKobo);
+      if (priceMaxKobo) {
+        const rawMax = Number(priceMaxKobo);
+        priceCond.$lte =
+          includeNearbyAlternatives === 'true' ? Math.round(rawMax * 1.15) : rawMax;
+      }
       query.priceKobo = priceCond;
     }
 
@@ -299,6 +424,30 @@ async function handleSearchListings(req: Request, res: Response, next: NextFunct
         fuelType: doc.fuelType,
         bodyType: doc.bodyType,
         driveSide: doc.driveSide,
+        drivetrain:
+          doc.drivetrain ||
+          inferDefaultDrivetrain({
+            make: doc.make,
+            model: doc.model,
+            trim: doc.trim,
+            bodyType: doc.bodyType,
+          }),
+        engineSize: doc.engineSize,
+        preferences:
+          doc.preferences && doc.preferences.length > 0
+            ? doc.preferences
+            : classifyVehiclePreferences({
+                make: doc.make,
+                model: doc.model,
+                trim: doc.trim,
+                bodyType: doc.bodyType,
+                fuelType: doc.fuelType,
+                drivetrain: doc.drivetrain,
+                priceKobo: doc.priceKobo,
+              }),
+        damageDetails: doc.damageDetails ?? null,
+        lotItemRef: doc.lotItemRef ?? null,
+        status: doc.status,
         exteriorColor: doc.exteriorColor,
         state: doc.state,
         lga: doc.lga,
@@ -384,15 +533,24 @@ listingsRouter.post(
       const sellerId = req.user!.sub;
       const body = req.body;
 
-      // Minimum 6 photos for published cars/suvs
+      const isSalvageListing = (SALVAGE_CONDITIONS as readonly string[]).includes(body.condition);
+
+      // Minimum 6 photos for published roadworthy cars/suvs; minimum 2 photos for salvage/scrap
       if (
         !body.isDraft &&
+        !isSalvageListing &&
         (body.category === 'cars' || body.category === 'suvs') &&
         body.photos.length < 6
       ) {
         throw AppError.badRequest(
           'MIN_PHOTOS_REQUIRED',
           'Published car listings require at least 6 photos covering the guided angles.',
+        );
+      }
+      if (!body.isDraft && isSalvageListing && body.photos.length < 2) {
+        throw AppError.badRequest(
+          'MIN_SALVAGE_PHOTOS_REQUIRED',
+          'Salvage, accident-damaged, and scrap listings require at least 2 clear photographs showing the vehicle condition.',
         );
       }
 
@@ -462,6 +620,14 @@ listingsRouter.post(
         fuelType: body.fuelType,
         bodyType: body.bodyType,
         driveSide: body.driveSide,
+        drivetrain:
+          body.drivetrain ||
+          inferDefaultDrivetrain({
+            make: body.make,
+            model: body.model,
+            trim: body.trim,
+            bodyType: body.bodyType,
+          }),
         engineSize: body.engineSize,
         exteriorColor: body.exteriorColor,
         interiorColor: body.interiorColor,
@@ -470,7 +636,18 @@ listingsRouter.post(
         lga: body.lga,
         ...(normalizedVin ? { vin: normalizedVin } : {}),
         customsStatus: body.customsStatus,
-        accidentHistory: body.accidentHistory,
+        accidentHistory: isSalvageListing ? 'salvage_title' : body.accidentHistory,
+        preferences: classifyVehiclePreferences({
+          make: body.make,
+          model: body.model,
+          trim: body.trim,
+          bodyType: body.bodyType,
+          fuelType: body.fuelType,
+          drivetrain: body.drivetrain,
+          priceKobo: body.priceKobo,
+          existingPreferences: body.preferences,
+        }),
+        ...(body.damageDetails ? { damageDetails: body.damageDetails } : {}),
         priceKobo: body.priceKobo,
         negotiable: body.negotiable,
         swapAccepted: body.swapAccepted,
@@ -544,7 +721,7 @@ listingsRouter.get(
         ? { $or: [{ _id: param }, { slug: param }] }
         : { slug: param };
 
-      const listing = await ListingModel.findOneAndUpdate(
+      let listing = await ListingModel.findOneAndUpdate(
         filter,
         { $inc: { 'stats.views': 1 } },
         { new: true },
@@ -552,6 +729,12 @@ listingsRouter.get(
 
       if (!listing || listing.status === 'removed') {
         throw AppError.notFound('LISTING_NOT_FOUND', 'Vehicle listing not found.');
+      }
+
+      if (listing.status === 'reserved') {
+        await releaseExpiredReservations(listing._id.toString());
+        const refreshed = await ListingModel.findById(listing._id).lean();
+        if (refreshed) listing = refreshed;
       }
 
       const [
@@ -622,6 +805,14 @@ listingsRouter.get(
           fuelType: listing.fuelType,
           bodyType: listing.bodyType,
           driveSide: listing.driveSide,
+          drivetrain:
+            listing.drivetrain ||
+            inferDefaultDrivetrain({
+              make: listing.make,
+              model: listing.model,
+              trim: listing.trim,
+              bodyType: listing.bodyType,
+            }),
           engineSize: listing.engineSize,
           exteriorColor: listing.exteriorColor,
           interiorColor: listing.interiorColor,
@@ -629,9 +820,25 @@ listingsRouter.get(
           state: listing.state,
           lga: listing.lga,
           vin: listing.vin ? `${listing.vin.slice(0, 11)}******` : undefined,
+          vinRaw: listing.vin || undefined,
           vinFullLength: listing.vin?.length ?? 0,
           customsStatus: listing.customsStatus,
           accidentHistory: listing.accidentHistory,
+          preferences:
+            listing.preferences && listing.preferences.length > 0
+              ? listing.preferences
+              : classifyVehiclePreferences({
+                  make: listing.make,
+                  model: listing.model,
+                  trim: listing.trim,
+                  bodyType: listing.bodyType,
+                  fuelType: listing.fuelType,
+                  drivetrain: listing.drivetrain,
+                  priceKobo: listing.priceKobo,
+                }),
+          damageDetails: listing.damageDetails ?? null,
+          lotId: listing.lotId ? listing.lotId.toString() : null,
+          lotItemRef: listing.lotItemRef ?? null,
           priceKobo: listing.priceKobo,
           negotiable: listing.negotiable,
           swapAccepted: listing.swapAccepted,
@@ -765,6 +972,9 @@ listingsRouter.patch(
         throw AppError.forbidden('NOT_LISTING_OWNER', 'You can only update your own listings.');
       }
 
+      const previousPriceKobo = listing.priceKobo;
+      const previousStatus = listing.status;
+
       const { action, priceKobo, negotiable, description } = req.body as {
         action?: 'mark_sold' | 'renew';
         priceKobo?: number;
@@ -779,7 +989,9 @@ listingsRouter.patch(
         listing.expiresAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
       }
 
-      if (typeof priceKobo === 'number' && priceKobo >= 5_000_000) {
+      const isSalvage = (SALVAGE_CONDITIONS as readonly string[]).includes(listing.condition);
+      const minAllowedPrice = isSalvage ? 1_000_000 : 5_000_000;
+      if (typeof priceKobo === 'number' && priceKobo >= minAllowedPrice) {
         listing.priceKobo = Math.round(priceKobo);
       }
       if (typeof negotiable === 'boolean') {
@@ -790,6 +1002,25 @@ listingsRouter.patch(
       }
 
       await listing.save();
+
+      if (listing.priceKobo < previousPriceKobo && listing.status === 'active') {
+        await notifyPriceDropForListing({
+          listing,
+          oldPriceKobo: previousPriceKobo,
+          newPriceKobo: listing.priceKobo,
+        });
+      }
+
+      if (
+        listing.status !== previousStatus &&
+        ['sold', 'reserved', 'removed', 'expired'].includes(listing.status)
+      ) {
+        await notifyListingUnavailable({
+          listing,
+          newStatus: listing.status,
+        });
+      }
+
       res.status(200).json({
         message: 'Listing updated.',
         listing: {
@@ -807,7 +1038,7 @@ listingsRouter.patch(
 );
 
 // ============================================================================
-// FAVORITES / WATCHLIST
+// FAVORITES / WATCHLIST (MODULE 3)
 // ============================================================================
 listingsRouter.post(
   '/favorites/:listingId',
@@ -820,20 +1051,53 @@ listingsRouter.post(
         throw AppError.badRequest('INVALID_LISTING_ID', 'Invalid listing ID.');
       }
 
+      const mode = (req.body?.action as 'add' | 'remove' | 'toggle' | undefined) ?? 'toggle';
       const existing = await FavoriteModel.findOne({ userId, listingId });
       let favorited = false;
 
-      if (existing) {
-        await FavoriteModel.deleteOne({ _id: existing._id });
-        await ListingModel.findByIdAndUpdate(listingId, {
-          $inc: { 'stats.favoritesCount': -1 },
-        });
+      if (mode === 'remove' || (mode === 'toggle' && existing)) {
+        if (existing) {
+          await FavoriteModel.deleteOne({ _id: existing._id });
+          await ListingModel.findByIdAndUpdate(listingId, {
+            $inc: { 'stats.favoritesCount': -1 },
+          });
+        }
         favorited = false;
       } else {
-        await FavoriteModel.create({ userId, listingId });
-        await ListingModel.findByIdAndUpdate(listingId, {
-          $inc: { 'stats.favoritesCount': 1 },
-        });
+        const listingDoc = await ListingModel.findById(listingId).lean();
+        if (!listingDoc) {
+          throw AppError.notFound('LISTING_NOT_FOUND', 'Vehicle listing not found.');
+        }
+
+        if (!existing) {
+          await FavoriteModel.findOneAndUpdate(
+            { userId, listingId },
+            {
+              $setOnInsert: {
+                userId,
+                listingId,
+                savedPriceKobo: listingDoc.priceKobo,
+                listingSnapshot: {
+                  title: listingDoc.title,
+                  slug: listingDoc.slug,
+                  state: listingDoc.state,
+                  lga: listingDoc.lga,
+                  year: listingDoc.year,
+                  make: listingDoc.make,
+                  model: listingDoc.model,
+                  condition: listingDoc.condition,
+                  mileageKm: listingDoc.mileageKm,
+                  transmission: listingDoc.transmission,
+                  coverPhotoUrl: listingDoc.coverPhotoUrl,
+                },
+              },
+            },
+            { upsert: true, new: true },
+          );
+          await ListingModel.findByIdAndUpdate(listingId, {
+            $inc: { 'stats.favoritesCount': 1 },
+          });
+        }
         favorited = true;
       }
 
@@ -841,6 +1105,36 @@ listingsRouter.post(
 
       res.status(200).json({
         favorited,
+        favoritesCount: Math.max(0, updated?.stats?.favoritesCount ?? 0),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+listingsRouter.delete(
+  '/favorites/:listingId',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.sub;
+      const { listingId } = req.params;
+      if (!listingId || !mongoose.isValidObjectId(listingId)) {
+        throw AppError.badRequest('INVALID_LISTING_ID', 'Invalid listing ID.');
+      }
+
+      const deleted = await FavoriteModel.findOneAndDelete({ userId, listingId });
+      if (deleted) {
+        await ListingModel.findByIdAndUpdate(listingId, {
+          $inc: { 'stats.favoritesCount': -1 },
+        });
+      }
+
+      const updated = await ListingModel.findById(listingId).select('stats.favoritesCount').lean();
+
+      res.status(200).json({
+        favorited: false,
         favoritesCount: Math.max(0, updated?.stats?.favoritesCount ?? 0),
       });
     } catch (err) {
@@ -860,27 +1154,61 @@ listingsRouter.get(
         .lean();
 
       const items = favs
-        .map((f) => f.listingId as unknown as Record<string, unknown> | null)
-        .filter((l): l is Record<string, unknown> => Boolean(l && l._id))
-        .map((l) => ({
-          id: String(l._id),
-          slug: String(l.slug),
-          title: String(l.title),
-          year: Number(l.year),
-          make: String(l.make),
-          model: String(l.model),
-          condition: String(l.condition),
-          mileageKm: Number(l.mileageKm),
-          transmission: String(l.transmission),
-          state: String(l.state),
-          lga: String(l.lga),
-          priceKobo: Number(l.priceKobo),
-          negotiable: Boolean(l.negotiable),
-          coverPhotoUrl: String(l.coverPhotoUrl),
-          badges: l.badges,
-          isAuction: Boolean(l.isAuction),
-          isFavorited: true,
-        }));
+        .map((f) => {
+          const l = f.listingId as unknown as Record<string, unknown> | null;
+          const snap = f.listingSnapshot;
+          if (!l && !snap?.title) return null;
+
+          const status = l ? String(l.status || 'active') : 'removed';
+          const availabilityStatus: 'available' | 'reserved' | 'sold' | 'unavailable' =
+            status === 'active'
+              ? 'available'
+              : status === 'reserved'
+                ? 'reserved'
+                : status === 'sold'
+                  ? 'sold'
+                  : 'unavailable';
+
+          const currentPriceKobo = l ? Number(l.priceKobo) : (f.savedPriceKobo ?? 0);
+          const savedPriceKobo = f.savedPriceKobo ?? currentPriceKobo;
+          const priceDroppedByKobo =
+            savedPriceKobo > currentPriceKobo ? savedPriceKobo - currentPriceKobo : 0;
+
+          return {
+            id: l ? String(l._id) : String(f.listingId),
+            slug: l ? String(l.slug) : String(snap?.slug || ''),
+            title: l ? String(l.title) : String(snap?.title || 'Unavailable Vehicle'),
+            year: l ? Number(l.year) : Number(snap?.year || 2018),
+            make: l ? String(l.make) : String(snap?.make || 'Vehicle'),
+            model: l ? String(l.model) : String(snap?.model || ''),
+            condition: l ? String(l.condition) : String(snap?.condition || 'foreign_used'),
+            mileageKm: l ? Number(l.mileageKm) : Number(snap?.mileageKm || 0),
+            transmission: l ? String(l.transmission) : String(snap?.transmission || 'automatic'),
+            state: l ? String(l.state) : String(snap?.state || 'Lagos'),
+            lga: l ? String(l.lga) : String(snap?.lga || ''),
+            priceKobo: currentPriceKobo,
+            savedPriceKobo,
+            priceDroppedByKobo,
+            negotiable: l ? Boolean(l.negotiable) : false,
+            coverPhotoUrl: l
+              ? String(l.coverPhotoUrl)
+              : String(
+                  snap?.coverPhotoUrl ||
+                    'https://images.unsplash.com/photo-1621007947382-bb3c3994e3fb?w=800&q=80',
+                ),
+            badges: (l?.badges as Record<string, boolean>) ?? {
+              vinChecked: false,
+              customsReviewed: false,
+              inspected: false,
+            },
+            status,
+            availabilityStatus,
+            isAuction: l ? Boolean(l.isAuction) : false,
+            isFavorited: true,
+            savedAt: f.createdAt.toISOString(),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
 
       res.status(200).json({ items });
     } catch (err) {

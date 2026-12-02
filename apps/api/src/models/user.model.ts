@@ -37,6 +37,12 @@ export interface IUser extends Document {
     email: boolean;
     sms: boolean;
     webPush: boolean;
+    priceDrops?: boolean;
+    savedVehicleUpdates?: boolean;
+    savedSearchMatches?: boolean;
+    lotUpdates?: boolean;
+    offersAndBids?: boolean;
+    purchaseUpdates?: boolean;
   };
   ndpaConsentAt: Date;
   deletedAt?: Date | null;
@@ -84,6 +90,12 @@ const UserSchema = new Schema<IUser>(
       email: { type: Boolean, default: true },
       sms: { type: Boolean, default: true },
       webPush: { type: Boolean, default: true },
+      priceDrops: { type: Boolean, default: true },
+      savedVehicleUpdates: { type: Boolean, default: true },
+      savedSearchMatches: { type: Boolean, default: true },
+      lotUpdates: { type: Boolean, default: true },
+      offersAndBids: { type: Boolean, default: true },
+      purchaseUpdates: { type: Boolean, default: true },
     },
     ndpaConsentAt: { type: Date, default: () => new Date() },
     deletedAt: { type: Date, default: null },

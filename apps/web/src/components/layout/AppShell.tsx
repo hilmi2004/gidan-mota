@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
+  ArrowLeftRight,
   Bell,
   Car,
   ChevronDown,
   Gavel,
   Heart,
   Home,
+  Layers,
   LayoutDashboard,
   MessageSquare,
   Moon,
@@ -15,10 +17,12 @@ import {
   Scale,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Store,
   Sun,
   User,
   Wallet,
+  X,
   Zap,
 } from 'lucide-react';
 import { BRAND_CONFIG } from '@autodey/shared';
@@ -27,7 +31,8 @@ import { Avatar, BrandLogo, Button } from '../ui';
 import { API_BASE_URL } from '../../lib/config';
 
 export const AppShell: React.FC = () => {
-  const { user, theme, dataSaver, toggleTheme, toggleDataSaver } = useAppStore();
+  const { user, theme, dataSaver, compareIds, clearCompareIds, toggleTheme, toggleDataSaver } =
+    useAppStore();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -48,12 +53,19 @@ export const AppShell: React.FC = () => {
 
   const primaryNavItems = [
     { to: '/search', label: 'Browse Cars', icon: Car },
+    { to: '/lots', label: 'Vehicle Lots', icon: Layers },
     { to: '/auctions', label: 'Live Auctions', icon: Gavel, isLive: true },
-    { to: '/dealers', label: 'Dealers', icon: Store },
+    { to: '/verify', label: 'Verify VIN', icon: ShieldCheck },
     { to: '/compare', label: 'Compare', icon: Scale },
   ];
 
   const workspaceMenuItems = [
+    {
+      to: '/orders',
+      label: 'Purchase Orders',
+      subtitle: 'Buy Now reservations & references',
+      icon: ShoppingBag,
+    },
     { to: '/wallet', label: 'Deposit Wallet', subtitle: '50x auction bidding power', icon: Wallet },
     {
       to: '/dashboard',
@@ -61,7 +73,8 @@ export const AppShell: React.FC = () => {
       subtitle: 'Views, leads & ad boosts',
       icon: LayoutDashboard,
     },
-    { to: '/favorites', label: 'Saved Watchlist', subtitle: 'Cars & auctions you follow', icon: Heart },
+    { to: '/favorites', label: 'Saved Watchlist', subtitle: 'Cars & price-drop alerts', icon: Heart },
+    { to: '/dealers', label: 'Verified Dealers', subtitle: 'CAC-registered showrooms', icon: Store },
     { to: '/profile', label: 'Account & KYC', subtitle: 'Phone, NIN/BVN & NDPA settings', icon: User },
     { to: '/admin', label: 'Admin Console', subtitle: 'Moderation, CAC & shill audit', icon: ShieldCheck },
     { to: '/_design', label: 'Design System', subtitle: '14 UI primitives & tokens', icon: Palette },
@@ -306,6 +319,31 @@ export const AppShell: React.FC = () => {
       <main className="flex-1">
         <Outlet />
       </main>
+
+      {/* Floating Compare Bar when vehicles are queued */}
+      {compareIds.length > 0 && !location.pathname.startsWith('/compare') && (
+        <div className="fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg rounded-full bg-ink text-surface shadow-xl px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold truncate">
+            <ArrowLeftRight className="w-4 h-4 text-brand-500 shrink-0" />
+            <span>{compareIds.length}/4 vehicle(s) in Comparison</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link to={`/compare?ids=${compareIds.join(',')}`}>
+              <Button variant="primary" size="sm">
+                Compare Now
+              </Button>
+            </Link>
+            <button
+              type="button"
+              onClick={clearCompareIds}
+              aria-label="Clear comparison list"
+              className="p-1.5 rounded-full hover:bg-white/15"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="bg-surface border-t border-line mt-16">

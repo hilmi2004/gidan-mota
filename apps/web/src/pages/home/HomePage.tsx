@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   Car,
   CheckCircle2,
+  Compass,
   FileCheck2,
+  Layers,
   PlusCircle,
   Search,
   ShieldCheck,
@@ -117,6 +120,8 @@ export const HomePage: React.FC = () => {
                   { value: '10000000', label: 'Under ₦10,000,000' },
                   { value: '20000000', label: 'Under ₦20,000,000' },
                   { value: '35000000', label: 'Under ₦35,000,000' },
+                  { value: '60000000', label: 'Under ₦60,000,000' },
+                  { value: '100000000', label: 'Under ₦100,000,000' },
                 ]}
               />
 
@@ -141,24 +146,80 @@ export const HomePage: React.FC = () => {
               </Button>
             </div>
 
-            <div className="mt-4 pt-3.5 border-t border-line flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <span className="text-xs font-medium text-ink-muted mr-1">Popular:</span>
-              {[
-                { label: 'Foreign Used (Tokunbo)', url: '/search?condition=foreign_used' },
-                { label: 'Nigerian Used', url: '/search?condition=nigerian_used' },
-                { label: 'Mercedes-Benz ("Benz")', url: '/search?q=benz' },
-                { label: 'Toyota Camry', url: '/search?make=Toyota&model=Camry' },
-                { label: 'VIN Checked Only', url: '/search?vinChecked=true' },
-                { label: 'Lagos Lots', url: '/search?state=Lagos' },
-              ].map((item) => (
-                <Chip
-                  key={item.label}
-                  label={item.label}
-                  onClick={() => navigate(item.url)}
-                />
-              ))}
+            <div className="mt-4 pt-3.5 border-t border-line flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <span className="text-xs font-medium text-ink-muted mr-1">Popular:</span>
+                {[
+                  { label: 'Smart Budget Finder', url: '/search?mode=smart_budget' },
+                  { label: 'Verify Vehicle VIN', url: '/verify' },
+                  { label: 'Vehicle Lots', url: '/lots' },
+                  { label: 'Foreign Used (Tokunbo)', url: '/search?condition=foreign_used' },
+                  { label: 'Luxury SUVs', url: '/search?bodyTypes=suv&preferences=luxury' },
+                  { label: 'Salvage & Parts', url: '/search?salvageOnly=true' },
+                ].map((item) => (
+                  <Chip
+                    key={item.label}
+                    label={item.label}
+                    onClick={() => navigate(item.url)}
+                  />
+                ))}
+              </div>
             </div>
           </Card>
+
+          {/* Smart Discovery & Verification Quick Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <Card
+              interactive
+              padding="sm"
+              onClick={() => navigate('/search?mode=smart_budget')}
+              className="flex items-center gap-3.5 p-4 border-brand-500/30 bg-brand-600/5"
+            >
+              <div className="w-10 h-10 rounded-control bg-brand-600 text-white flex items-center justify-center shrink-0">
+                <Compass className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-ink">Smart Budget Car Discovery</p>
+                <p className="text-[11px] text-ink-secondary mt-0.5">
+                  Know your budget (e.g. ₦60M)? Match SUVs, Saloons &amp; Crossovers by style.
+                </p>
+              </div>
+            </Card>
+
+            <Card
+              interactive
+              padding="sm"
+              onClick={() => navigate('/verify')}
+              className="flex items-center gap-3.5 p-4"
+            >
+              <div className="w-10 h-10 rounded-control bg-elevated text-brand-600 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-ink">VIN, Customs &amp; Police Check</p>
+                <p className="text-[11px] text-ink-secondary mt-0.5">
+                  Verify 17-digit chassis specs, NCS customs clearance &amp; police alerts.
+                </p>
+              </div>
+            </Card>
+
+            <Card
+              interactive
+              padding="sm"
+              onClick={() => navigate('/lots')}
+              className="flex items-center gap-3.5 p-4"
+            >
+              <div className="w-10 h-10 rounded-control bg-elevated text-brand-600 flex items-center justify-center shrink-0">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-ink">Multi-Vehicle Dealer &amp; Fleet Lots</p>
+                <p className="text-[11px] text-ink-secondary mt-0.5">
+                  Browse curated dealer &amp; corporate lots with unique lot item references.
+                </p>
+              </div>
+            </Card>
+          </div>
         </div>
       </section>
 
@@ -201,14 +262,16 @@ export const HomePage: React.FC = () => {
       {/* BROWSE BY BODY TYPE */}
       <section className="max-w-7xl mx-auto px-3 sm:px-6 space-y-4">
         <h2 className="text-lg sm:text-xl font-bold text-ink">Browse by Category &amp; Body Style</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2.5 sm:gap-3">
           {[
-            { name: 'Sedans & Saloons', query: 'bodyType=sedan', icon: Car },
-            { name: 'SUVs & Crossovers', query: 'bodyType=suv', icon: Car },
-            { name: 'Pickups & Hilux', query: 'bodyType=pickup', icon: Truck },
-            { name: 'Buses & Hiace Vans', query: 'bodyType=bus', icon: Truck },
-            { name: 'Foreign Used (Tokunbo)', query: 'condition=foreign_used', icon: ShieldCheck },
-            { name: 'Dispatch Motorcycles', query: 'category=motorcycles', icon: Car },
+            { name: 'Saloons & Sedans', query: 'bodyTypes=sedan', icon: Car },
+            { name: 'SUVs & 4x4s', query: 'bodyTypes=suv', icon: Car },
+            { name: 'Crossovers', query: 'bodyTypes=crossover', icon: Car },
+            { name: 'Hatchbacks', query: 'bodyTypes=hatchback', icon: Car },
+            { name: 'Pickups & Hilux', query: 'bodyTypes=pickup', icon: Truck },
+            { name: 'Buses & Minivans', query: 'bodyTypes=bus,minivan', icon: Truck },
+            { name: 'Foreign Used', query: 'condition=foreign_used', icon: ShieldCheck },
+            { name: 'Salvage & Parts', query: 'salvageOnly=true', icon: AlertTriangle },
           ].map((cat) => {
             const Icon = cat.icon;
             return (

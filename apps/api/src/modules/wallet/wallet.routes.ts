@@ -11,6 +11,7 @@ import {
   getPlatformDepositConfig,
   withdrawAvailableDeposit,
 } from './wallet.service.js';
+import { verifyAndCompletePurchaseOrder } from '../commerce/purchase.service.js';
 
 export const walletRouter: IRouter = Router();
 
@@ -188,6 +189,19 @@ walletRouter.post(
         received: true,
         alreadyProcessed: creditResult.alreadyProcessed,
         wallet: creditResult.wallet,
+      });
+      return;
+    }
+
+    if (payment.purpose === 'vehicle_purchase') {
+      const completed = await verifyAndCompletePurchaseOrder({
+        orderIdOrRef: payment.reference,
+        verifiedViaWebhook: true,
+      });
+      res.status(200).json({
+        received: true,
+        alreadyProcessed: completed.alreadyCompleted,
+        order: completed.order,
       });
       return;
     }

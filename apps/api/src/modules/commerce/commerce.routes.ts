@@ -16,10 +16,18 @@ import {
   ListingModel,
   PaymentModel,
   PromotionModel,
+  PurchaseOrderModel,
   SubscriptionModel,
   UserModel,
 } from '../../models/index.js';
 import { paymentAdapter } from '../../adapters/index.js';
+import { InitiatePurchaseSchema } from '@autodey/shared';
+import {
+  cancelPurchaseOrder,
+  initiateVehiclePurchase,
+  releaseExpiredReservations,
+  verifyAndCompletePurchaseOrder,
+} from './purchase.service.js';
 
 export const commerceRouter: IRouter = Router();
 
@@ -327,6 +335,155 @@ commerceRouter.get(
       liveAuctionsCount: liveAuctions.length,
       leadStats,
     });
+  }),
+);
+
+// ============================================================================
+// VEHICLE PURCHASE / BUY NOW WORKFLOW (MODULE 4)
+// ============================================================================
+commerceRouter.post(
+  '/purchases/initiate',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const parsed = InitiatePurchaseSchema.parse(req.body);
+    const result = await initiateVehiclePurchase({
+      buyerId: req.user!.sub,
+      listingId: parsed.listingId,
+      deliveryMethod: parsed.deliveryMethod,
+      buyerNotes: parsed.buyerNotes,
+      idempotencyKey: parsed.idempotencyKey,
+      ip: req.ip,
+    });
+
+    res.status(201).json({
+      message:
+        'Purchase reservation created. Complete payment verification within 30 minutes to confirm your order.',
+      order: result.order,
+      authorizationUrl: result.authorizationUrl,
+      paymentReference: result.paymentReference,
+      provider: result.provider,
+    });
+  }),
+);
+
+commerceRouter.post(
+  '/purchases/:idOrRef/verify-payment',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const isAdmin =
+      req.user!.roles.includes('admin') || req.user!.roles.includes('moderator');
+    const result = await verifyAndCompletePurchaseOrder({
+      orderIdOrRef: String(req.params.idOrRef),
+      actorId: req.user!.sub,
+      isAdmin,
+      ip: req.ip,
+    });
+
+    res.json({
+      message: result.alreadyCompleted
+        ? 'Purchase order was already confirmed.'
+        : 'Payment verified! Vehicle purchase is now complete.',
+      order: result.order,
+      alreadyCompleted: result.alreadyCompleted,
+    });
+  }),
+);
+
+commerceRouter.post(
+  '/purchases/:idOrRef/cancel',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { reason } = z
+      .object({ reason: z.string().max(400).optional() })
+      .parse(req.body ?? {});
+    const isAdmin =
+      req.user!.roles.includes('admin') || req.user!.roles.includes('moderator');
+
+    const order = await cancelPurchaseOrder({
+      orderIdOrRef: String(req.params.idOrRef),
+      actorId: req.user!.sub,
+      isAdmin,
+      reason,
+      ip: req.ip,
+    });
+
+    res.json({
+      message: 'Purchase reservation cancelled and vehicle returned to active inventory.',
+      order,
+    });
+  }),
+);
+
+commerceRouter.get(
+  '/purchases',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await releaseExpiredReservations();
+
+    const userId = req.user!.sub;
+    const isAdmin =
+      req.user!.roles.includes('admin') || req.user!.roles.includes('moderator');
+
+    const filter =
+      isAdmin && req.query.all === 'true'
+        ? {}
+        : { $or: [{ buyerId: userId }, { sellerId: userId }] };
+
+    const orders = await PurchaseOrderModel.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(60)
+      .populate(
+        'listingId',
+        'title slug state lga priceKobo coverPhotoUrl status make model year condition',
+      )
+      .populate('buyerId', 'displayName phone email verification')
+      .populate('sellerId', 'displayName phone email verification')
+      .lean();
+
+    res.json({ orders });
+  }),
+);
+
+commerceRouter.get(
+  '/purchases/:idOrRef',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await releaseExpiredReservations();
+    const param = String(req.params.idOrRef);
+    const filter = mongoose.isValidObjectId(param)
+      ? { $or: [{ _id: new mongoose.Types.ObjectId(param) }, { reference: param }] }
+      : { reference: param };
+
+    const order = await PurchaseOrderModel.findOne(filter)
+      .populate(
+        'listingId',
+        'title slug state lga priceKobo coverPhotoUrl status make model year condition vin',
+      )
+      .populate('buyerId', 'displayName phone email verification')
+      .populate('sellerId', 'displayName phone email verification')
+      .lean();
+
+    if (!order) {
+      throw AppError.notFound('ORDER_NOT_FOUND', 'Purchase order not found.');
+    }
+
+    const userId = req.user!.sub;
+    const isAdmin =
+      req.user!.roles.includes('admin') || req.user!.roles.includes('moderator');
+    const buyerObjId =
+      order.buyerId && typeof order.buyerId === 'object' && '_id' in order.buyerId
+        ? String((order.buyerId as { _id: unknown })._id)
+        : String(order.buyerId);
+    const sellerObjId =
+      order.sellerId && typeof order.sellerId === 'object' && '_id' in order.sellerId
+        ? String((order.sellerId as { _id: unknown })._id)
+        : String(order.sellerId);
+
+    if (!isAdmin && buyerObjId !== userId && sellerObjId !== userId) {
+      throw AppError.forbidden('FORBIDDEN', 'Not authorized to view this purchase order.');
+    }
+
+    res.json({ order });
   }),
 );
 

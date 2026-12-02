@@ -6,6 +6,8 @@ import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { initRedis } from './config/redis.js';
 import { seedDatabaseIfEmpty } from './seed/seedData.js';
+import { checkAndNotifyClosingSoonLots } from './modules/lots/lots.service.js';
+import { releaseExpiredReservations } from './modules/commerce/purchase.service.js';
 
 export let ioServer: SocketIOServer | null = null;
 
@@ -52,6 +54,15 @@ async function bootstrap(): Promise<void> {
       socket.to(`conversation:${payload.conversationId}`).emit('user_typing', payload);
     });
   });
+
+  // Periodic maintenance for purchase reservation expiry & lot closing-soon notifications
+  const maintenanceTimer = setInterval(() => {
+    void releaseExpiredReservations().catch(() => null);
+    void checkAndNotifyClosingSoonLots().catch(() => null);
+  }, 60_000);
+  if (typeof maintenanceTimer.unref === 'function') {
+    maintenanceTimer.unref();
+  }
 
   httpServer.listen(env.PORT, '0.0.0.0', () => {
     logger.info(

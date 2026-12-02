@@ -362,6 +362,8 @@ export type BadgeVariant =
   | 'reserve_not_met'
   | 'live'
   | 'urgent'
+  | 'salvage_warning'
+  | 'lot_badge'
   | 'neutral';
 
 export interface BadgeProps {
@@ -429,6 +431,16 @@ export const Badge: React.FC<BadgeProps> = ({ variant = 'neutral', children, cla
       style: 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
       icon: <Flame className="w-3.5 h-3.5" />,
       defaultLabel: 'Urgent Sale',
+    },
+    salvage_warning: {
+      style: 'bg-red-600 text-white border-red-700 font-bold shadow-sm',
+      icon: <AlertCircle className="w-3.5 h-3.5" />,
+      defaultLabel: 'SALVAGE / NON-ROADWORTHY',
+    },
+    lot_badge: {
+      style: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 font-semibold',
+      icon: null,
+      defaultLabel: 'Vehicle Lot',
     },
     neutral: {
       style: 'bg-elevated text-ink-secondary border-line',

@@ -22,8 +22,16 @@ export interface RefundPaymentResult {
   status: 'processed' | 'pending';
 }
 
+export interface VerifyPaymentResult {
+  reference: string;
+  status: 'success' | 'failed' | 'pending';
+  amountKobo: number;
+  provider: 'mock' | 'paystack';
+}
+
 export interface PaymentAdapter {
   initializeTransaction(input: InitializePaymentInput): Promise<InitializePaymentResult>;
+  verifyTransaction(reference: string): Promise<VerifyPaymentResult>;
   verifyWebhookSignature(rawBody: string, signatureHeader?: string): boolean;
   refundTransaction(reference: string, amountKobo?: number): Promise<RefundPaymentResult>;
 }
@@ -40,6 +48,23 @@ export class MockPaystackAdapter implements PaymentAdapter {
       authorizationUrl,
       accessCode,
       reference: input.reference,
+      provider: 'mock',
+    };
+  }
+
+  async verifyTransaction(reference: string): Promise<VerifyPaymentResult> {
+    if (reference.includes('FAIL')) {
+      return {
+        reference,
+        status: 'failed',
+        amountKobo: 0,
+        provider: 'mock',
+      };
+    }
+    return {
+      reference,
+      status: 'success',
+      amountKobo: 0,
       provider: 'mock',
     };
   }
@@ -95,6 +120,40 @@ export class LivePaystackAdapter implements PaymentAdapter {
       authorizationUrl: body.data.authorization_url,
       accessCode: body.data.access_code,
       reference: body.data.reference,
+      provider: 'paystack',
+    };
+  }
+
+  async verifyTransaction(reference: string): Promise<VerifyPaymentResult> {
+    if (!env.PAYSTACK_SECRET_KEY) {
+      throw new Error('PAYSTACK_SECRET_KEY is required when PAYMENT_PROVIDER=paystack');
+    }
+    const response = await fetch(
+      `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`,
+        },
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`Paystack verify failed with HTTP ${response.status}`);
+    }
+    const body = (await response.json()) as {
+      status: boolean;
+      data?: { status?: string; amount?: number; reference?: string };
+    };
+    const rawStatus = body.data?.status;
+    return {
+      reference: body.data?.reference ?? reference,
+      status:
+        rawStatus === 'success'
+          ? 'success'
+          : rawStatus === 'failed' || rawStatus === 'abandoned'
+            ? 'failed'
+            : 'pending',
+      amountKobo: Number(body.data?.amount ?? 0),
       provider: 'paystack',
     };
   }

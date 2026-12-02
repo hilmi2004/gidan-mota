@@ -22,17 +22,36 @@ export interface IListing {
   sellerId: Types.ObjectId;
   slug: string;
   title: string;
-  category: 'cars' | 'suvs' | 'buses_vans' | 'trucks' | 'motorcycles';
+  category: 'cars' | 'suvs' | 'buses_vans' | 'trucks' | 'motorcycles' | 'salvage';
   make: string;
   model: string;
   trim?: string;
   year: number;
-  condition: 'brand_new' | 'foreign_used' | 'nigerian_used';
+  condition:
+    | 'brand_new'
+    | 'foreign_used'
+    | 'nigerian_used'
+    | 'accident_damaged'
+    | 'salvage'
+    | 'scrap_parts_only';
   mileageKm: number;
   transmission: 'automatic' | 'manual' | 'cvt';
   fuelType: 'petrol' | 'diesel' | 'hybrid' | 'electric' | 'cng';
-  bodyType: 'sedan' | 'suv' | 'hatchback' | 'coupe' | 'pickup' | 'minivan' | 'bus' | 'truck' | 'motorcycle';
+  bodyType:
+    | 'sedan'
+    | 'suv'
+    | 'hatchback'
+    | 'crossover'
+    | 'coupe'
+    | 'wagon'
+    | 'convertible'
+    | 'pickup'
+    | 'minivan'
+    | 'bus'
+    | 'truck'
+    | 'motorcycle';
   driveSide: 'lhd' | 'rhd';
+  drivetrain?: 'fwd' | 'rwd' | 'awd' | '4wd';
   engineSize?: string;
   exteriorColor: string;
   interiorColor: string;
@@ -47,7 +66,14 @@ export interface IListing {
     mismatchFlag: boolean;
   };
   customsStatus: 'yes' | 'no' | 'unsure';
-  accidentHistory: 'none' | 'minor_repaired' | 'major_repaired' | 'unknown';
+  accidentHistory: 'none' | 'minor_repaired' | 'major_repaired' | 'salvage_title' | 'unknown';
+  preferences: Array<'sporty' | 'luxury' | 'rugged' | 'family' | 'economy'>;
+  damageDetails?: {
+    damageDescription?: string;
+    salvageClassification?: 'repairable' | 'salvage_only' | 'parts_only';
+    drivable?: boolean;
+    airbagsDeployed?: boolean;
+  };
   priceKobo: number;
   negotiable: boolean;
   swapAccepted: boolean;
@@ -60,7 +86,15 @@ export interface IListing {
     customsReviewed: boolean;
     inspected: boolean;
   };
-  status: 'draft' | 'pending_review' | 'active' | 'sold' | 'expired' | 'rejected' | 'removed';
+  status:
+    | 'draft'
+    | 'pending_review'
+    | 'active'
+    | 'reserved'
+    | 'sold'
+    | 'expired'
+    | 'rejected'
+    | 'removed';
   rejectionReason?: string;
   moderationFlags: string[];
   reportsCount: number;
@@ -78,6 +112,8 @@ export interface IListing {
   };
   isAuction: boolean;
   auctionId?: Types.ObjectId | null;
+  lotId?: Types.ObjectId | null;
+  lotItemRef?: string | null;
   expiresAt: Date;
   draftExpiresAt?: Date | null;
   createdAt: Date;
@@ -91,7 +127,7 @@ const ListingSchema = new Schema<IListing>(
     title: { type: String, required: true },
     category: {
       type: String,
-      enum: ['cars', 'suvs', 'buses_vans', 'trucks', 'motorcycles'],
+      enum: ['cars', 'suvs', 'buses_vans', 'trucks', 'motorcycles', 'salvage'],
       default: 'cars',
     },
     make: { type: String, required: true },
@@ -100,7 +136,14 @@ const ListingSchema = new Schema<IListing>(
     year: { type: Number, required: true },
     condition: {
       type: String,
-      enum: ['brand_new', 'foreign_used', 'nigerian_used'],
+      enum: [
+        'brand_new',
+        'foreign_used',
+        'nigerian_used',
+        'accident_damaged',
+        'salvage',
+        'scrap_parts_only',
+      ],
       required: true,
     },
     mileageKm: { type: Number, required: true, min: 0 },
@@ -112,10 +155,24 @@ const ListingSchema = new Schema<IListing>(
     },
     bodyType: {
       type: String,
-      enum: ['sedan', 'suv', 'hatchback', 'coupe', 'pickup', 'minivan', 'bus', 'truck', 'motorcycle'],
+      enum: [
+        'sedan',
+        'suv',
+        'hatchback',
+        'crossover',
+        'coupe',
+        'wagon',
+        'convertible',
+        'pickup',
+        'minivan',
+        'bus',
+        'truck',
+        'motorcycle',
+      ],
       default: 'sedan',
     },
     driveSide: { type: String, enum: ['lhd', 'rhd'], default: 'lhd' },
+    drivetrain: { type: String, enum: ['fwd', 'rwd', 'awd', '4wd'] },
     engineSize: { type: String },
     exteriorColor: { type: String, required: true },
     interiorColor: { type: String, default: 'Black' },
@@ -132,8 +189,20 @@ const ListingSchema = new Schema<IListing>(
     customsStatus: { type: String, enum: ['yes', 'no', 'unsure'], default: 'yes' },
     accidentHistory: {
       type: String,
-      enum: ['none', 'minor_repaired', 'major_repaired', 'unknown'],
+      enum: ['none', 'minor_repaired', 'major_repaired', 'salvage_title', 'unknown'],
       default: 'none',
+    },
+    preferences: {
+      type: [String],
+      enum: ['sporty', 'luxury', 'rugged', 'family', 'economy'],
+      default: [],
+      index: true,
+    },
+    damageDetails: {
+      damageDescription: { type: String },
+      salvageClassification: { type: String, enum: ['repairable', 'salvage_only', 'parts_only'] },
+      drivable: { type: Boolean, default: false },
+      airbagsDeployed: { type: Boolean },
     },
     priceKobo: { type: Number, required: true, min: 0 },
     negotiable: { type: Boolean, default: true },
@@ -149,7 +218,16 @@ const ListingSchema = new Schema<IListing>(
     },
     status: {
       type: String,
-      enum: ['draft', 'pending_review', 'active', 'sold', 'expired', 'rejected', 'removed'],
+      enum: [
+        'draft',
+        'pending_review',
+        'active',
+        'reserved',
+        'sold',
+        'expired',
+        'rejected',
+        'removed',
+      ],
       default: 'active',
     },
     rejectionReason: { type: String },
@@ -169,6 +247,8 @@ const ListingSchema = new Schema<IListing>(
     },
     isAuction: { type: Boolean, default: false },
     auctionId: { type: Schema.Types.ObjectId, ref: 'Auction', default: null },
+    lotId: { type: Schema.Types.ObjectId, ref: 'VehicleLot', default: null },
+    lotItemRef: { type: String, default: null },
     expiresAt: {
       type: Date,
       default: () => new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
@@ -209,7 +289,7 @@ export interface IListingMedia extends Document {
   sellerId: Types.ObjectId;
   url: string;
   publicId?: string;
-  angle: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'dashboard' | 'engine' | 'boot' | 'other';
+  angle: 'front' | 'rear' | 'left' | 'right' | 'interior' | 'dashboard' | 'engine' | 'boot' | 'damage' | 'other';
   order: number;
   blurHash?: string;
   perceptualHash?: string;
@@ -225,7 +305,7 @@ const ListingMediaSchema = new Schema<IListingMedia>(
     publicId: { type: String },
     angle: {
       type: String,
-      enum: ['front', 'rear', 'left', 'right', 'interior', 'dashboard', 'engine', 'boot', 'other'],
+      enum: ['front', 'rear', 'left', 'right', 'interior', 'dashboard', 'engine', 'boot', 'damage', 'other'],
       default: 'other',
     },
     order: { type: Number, default: 0 },
@@ -284,6 +364,20 @@ export const VehicleDocumentModel = mongoose.model<IVehicleDocument>(
 export interface IFavorite extends Document {
   userId: Types.ObjectId;
   listingId: Types.ObjectId;
+  savedPriceKobo?: number;
+  listingSnapshot?: {
+    title: string;
+    slug: string;
+    state: string;
+    lga: string;
+    year: number;
+    make: string;
+    model: string;
+    condition: string;
+    mileageKm: number;
+    transmission: string;
+    coverPhotoUrl: string;
+  };
   createdAt: Date;
 }
 
@@ -291,14 +385,77 @@ const FavoriteSchema = new Schema<IFavorite>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     listingId: { type: Schema.Types.ObjectId, ref: 'Listing', required: true },
+    savedPriceKobo: { type: Number },
+    listingSnapshot: {
+      title: { type: String },
+      slug: { type: String },
+      state: { type: String },
+      lga: { type: String },
+      year: { type: Number },
+      make: { type: String },
+      model: { type: String },
+      condition: { type: String },
+      mileageKm: { type: Number },
+      transmission: { type: String },
+      coverPhotoUrl: { type: String },
+    },
   },
   { timestamps: true },
 );
 
 FavoriteSchema.index({ userId: 1, listingId: 1 }, { unique: true });
 FavoriteSchema.index({ userId: 1, createdAt: -1 });
+FavoriteSchema.index({ listingId: 1 });
 
 export const FavoriteModel = mongoose.model<IFavorite>('Favorite', FavoriteSchema);
+
+export interface IVehicleWatch extends Document {
+  userId: Types.ObjectId;
+  listingId: Types.ObjectId;
+  initialPriceKobo: number;
+  targetPriceKobo?: number | null;
+  notifyAnyDrop: boolean;
+  notifyOffers: boolean;
+  lastNotifiedPriceKobo?: number | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const VehicleWatchSchema = new Schema<IVehicleWatch>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    listingId: { type: Schema.Types.ObjectId, ref: 'Listing', required: true, index: true },
+    initialPriceKobo: { type: Number, required: true },
+    targetPriceKobo: { type: Number, default: null },
+    notifyAnyDrop: { type: Boolean, default: true },
+    notifyOffers: { type: Boolean, default: true },
+    lastNotifiedPriceKobo: { type: Number, default: null },
+  },
+  { timestamps: true },
+);
+
+VehicleWatchSchema.index({ userId: 1, listingId: 1 }, { unique: true });
+
+export const VehicleWatchModel = mongoose.model<IVehicleWatch>('VehicleWatch', VehicleWatchSchema);
+
+export interface IVehicleComparison extends Document {
+  userId: Types.ObjectId;
+  listingIds: Types.ObjectId[];
+  updatedAt: Date;
+}
+
+const VehicleComparisonSchema = new Schema<IVehicleComparison>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
+    listingIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Listing' }], default: [] },
+  },
+  { timestamps: true },
+);
+
+export const VehicleComparisonModel = mongoose.model<IVehicleComparison>(
+  'VehicleComparison',
+  VehicleComparisonSchema,
+);
 
 export interface ISavedSearch extends Document {
   userId: Types.ObjectId;

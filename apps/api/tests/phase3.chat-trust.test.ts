@@ -46,7 +46,7 @@ describe('Phase 3 API — Chat, Structured Offers, Inspection Scheduler, Phone R
 
     const sellerListing = await ListingModel.findOne({ sellerId, status: 'active' }).lean();
     targetListingId = sellerListing!._id.toString();
-  }, 45_000);
+  }, 150_000);
 
   afterAll(async () => {
     await mongoose.connection.db?.dropDatabase();

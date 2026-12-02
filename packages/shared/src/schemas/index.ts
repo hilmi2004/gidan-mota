@@ -63,6 +63,12 @@ export const UpdateProfileSchema = z.object({
       email: z.boolean().default(true),
       sms: z.boolean().default(true),
       webPush: z.boolean().default(true),
+      priceDrops: z.boolean().optional(),
+      savedVehicleUpdates: z.boolean().optional(),
+      savedSearchMatches: z.boolean().optional(),
+      lotUpdates: z.boolean().optional(),
+      offersAndBids: z.boolean().optional(),
+      purchaseUpdates: z.boolean().optional(),
     })
     .optional(),
 });
@@ -88,15 +94,34 @@ export const SubmitDealerApplicationSchema = z.object({
   openingHours: z.string().max(120).optional().default('Mon–Sat: 8:00 AM – 6:00 PM'),
 });
 
-export const ListingCategorySchema = z.enum(['cars', 'suvs', 'buses_vans', 'trucks', 'motorcycles']);
-export const VehicleConditionSchema = z.enum(['brand_new', 'foreign_used', 'nigerian_used']);
+export const ListingCategorySchema = z.enum([
+  'cars',
+  'suvs',
+  'buses_vans',
+  'trucks',
+  'motorcycles',
+  'salvage',
+]);
+
+export const VehicleConditionSchema = z.enum([
+  'brand_new',
+  'foreign_used',
+  'nigerian_used',
+  'accident_damaged',
+  'salvage',
+  'scrap_parts_only',
+]);
+
 export const TransmissionSchema = z.enum(['automatic', 'manual', 'cvt']);
 export const FuelTypeSchema = z.enum(['petrol', 'diesel', 'hybrid', 'electric', 'cng']);
 export const BodyTypeSchema = z.enum([
   'sedan',
   'suv',
   'hatchback',
+  'crossover',
   'coupe',
+  'wagon',
+  'convertible',
   'pickup',
   'minivan',
   'bus',
@@ -104,48 +129,127 @@ export const BodyTypeSchema = z.enum([
   'motorcycle',
 ]);
 export const DriveSideSchema = z.enum(['lhd', 'rhd']);
+export const DrivetrainSchema = z.enum(['fwd', 'rwd', 'awd', '4wd']);
+export const VehiclePreferenceSchema = z.enum(['sporty', 'luxury', 'rugged', 'family', 'economy']);
 export const CustomsStatusSchema = z.enum(['yes', 'no', 'unsure']);
 
-export const CreateListingSchema = z.object({
-  category: ListingCategorySchema,
-  make: z.string().min(1),
-  model: z.string().min(1),
-  trim: z.string().max(50).optional(),
-  year: z.number().int().min(1985).max(new Date().getFullYear() + 1),
-  condition: VehicleConditionSchema,
-  mileageKm: z.number().int().min(0).max(2_000_000),
-  transmission: TransmissionSchema,
-  fuelType: FuelTypeSchema,
-  bodyType: BodyTypeSchema,
-  driveSide: DriveSideSchema.default('lhd'),
-  engineSize: z.string().max(30).optional(),
-  exteriorColor: z.string().min(2).max(30),
-  interiorColor: z.string().min(2).max(30).optional().default('Black'),
-  ownersCount: z.number().int().min(0).max(20).optional().default(1),
-  state: z.string().min(2),
-  lga: z.string().min(2),
-  vin: z.string().max(17).optional().or(z.literal('')),
-  customsStatus: CustomsStatusSchema,
-  accidentHistory: z.enum(['none', 'minor_repaired', 'major_repaired', 'unknown']).default('none'),
-  priceKobo: z.number().int().min(5_000_000, 'Minimum price is ₦50,000'),
-  negotiable: z.boolean().default(true),
-  swapAccepted: z.boolean().default(false),
-  description: z.string().min(20).max(4000),
-  features: z.array(z.string()).default([]),
-  videoUrl: z.string().url().optional().or(z.literal('')),
-  photos: z
-    .array(
-      z.object({
-        url: z.string().url(),
-        angle: z
-          .enum(['front', 'rear', 'left', 'right', 'interior', 'dashboard', 'engine', 'boot', 'other'])
-          .default('other'),
-        order: z.number().int().min(0),
-        perceptualHash: z.string().optional(),
-      }),
-    )
-    .min(1),
-  isDraft: z.boolean().optional().default(false),
+export const SalvageClassificationSchema = z.enum(['repairable', 'salvage_only', 'parts_only']);
+
+export const DamageDetailsSchema = z.object({
+  damageDescription: z.string().min(10, 'Provide a clear description of the vehicle damage (at least 10 characters)').max(2000),
+  salvageClassification: SalvageClassificationSchema,
+  drivable: z.boolean().default(false),
+  airbagsDeployed: z.boolean().optional(),
+});
+
+export const CreateListingSchema = z
+  .object({
+    category: ListingCategorySchema,
+    make: z.string().min(1),
+    model: z.string().min(1),
+    trim: z.string().max(50).optional(),
+    year: z.number().int().min(1985).max(new Date().getFullYear() + 1),
+    condition: VehicleConditionSchema,
+    mileageKm: z.number().int().min(0).max(2_000_000),
+    transmission: TransmissionSchema,
+    fuelType: FuelTypeSchema,
+    bodyType: BodyTypeSchema,
+    driveSide: DriveSideSchema.default('lhd'),
+    drivetrain: DrivetrainSchema.optional(),
+    engineSize: z.string().max(30).optional(),
+    exteriorColor: z.string().min(2).max(30),
+    interiorColor: z.string().min(2).max(30).optional().default('Black'),
+    ownersCount: z.number().int().min(0).max(20).optional().default(1),
+    state: z.string().min(2),
+    lga: z.string().min(2),
+    vin: z.string().max(17).optional().or(z.literal('')),
+    customsStatus: CustomsStatusSchema,
+    accidentHistory: z.enum(['none', 'minor_repaired', 'major_repaired', 'salvage_title', 'unknown']).default('none'),
+    preferences: z.array(VehiclePreferenceSchema).default([]),
+    damageDetails: DamageDetailsSchema.optional(),
+    priceKobo: z.number().int().min(1_000_000, 'Minimum price is ₦10,000'),
+    negotiable: z.boolean().default(true),
+    swapAccepted: z.boolean().default(false),
+    description: z.string().min(20).max(4000),
+    features: z.array(z.string()).default([]),
+    videoUrl: z.string().url().optional().or(z.literal('')),
+    photos: z
+      .array(
+        z.object({
+          url: z.string().url(),
+          angle: z
+            .enum(['front', 'rear', 'left', 'right', 'interior', 'dashboard', 'engine', 'boot', 'damage', 'other'])
+            .default('other'),
+          order: z.number().int().min(0),
+          perceptualHash: z.string().optional(),
+        }),
+      )
+      .min(1),
+    isDraft: z.boolean().optional().default(false),
+  })
+  .superRefine((data, ctx) => {
+    const isSalvageCondition = ['accident_damaged', 'salvage', 'scrap_parts_only'].includes(data.condition);
+    if (isSalvageCondition) {
+      if (!data.damageDetails) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['damageDetails'],
+          message: 'Accident-damaged, salvage, and scrap vehicles must include damage details and repairability classification.',
+        });
+      }
+    } else if (data.priceKobo < 5_000_000) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['priceKobo'],
+        message: 'Minimum price for roadworthy vehicles is ₦50,000.',
+      });
+    }
+  });
+
+export const VehicleVerificationRequestSchema = z.object({
+  vin: z.string().min(11, 'Enter a valid VIN or chassis number').max(20),
+  listingId: z.string().optional(),
+  customsReferenceNumber: z.string().max(80).optional(),
+});
+
+export const InitiatePurchaseSchema = z.object({
+  listingId: z.string().min(1),
+  deliveryMethod: z.enum(['pickup_inspection', 'dealer_handover']).default('pickup_inspection'),
+  buyerNotes: z.string().max(500).optional(),
+  idempotencyKey: z.string().min(4).max(128).optional(),
+});
+
+export const LotStatusSchema = z.enum([
+  'draft',
+  'pending_approval',
+  'published',
+  'active',
+  'reserved',
+  'sold',
+  'closed',
+  'cancelled',
+]);
+
+export const CreateVehicleLotSchema = z.object({
+  title: z.string().min(3).max(140),
+  description: z.string().min(10).max(3000),
+  listingIds: z.array(z.string().min(1)).min(1, 'A vehicle lot must contain at least one vehicle'),
+  saleMode: z.enum(['lot_fixed_price', 'lot_offers', 'auction_linked']).default('lot_offers'),
+  lotPriceKobo: z.number().int().positive().optional(),
+  closesAt: z.string().datetime().optional(),
+  publishImmediately: z.boolean().optional().default(false),
+});
+
+export const ParticipateLotSchema = z.object({
+  type: z.enum(['offer', 'bid', 'buy_request']).default('offer'),
+  amountKobo: z.number().int().positive('Offer/bid amount must be positive in kobo'),
+  message: z.string().max(500).optional(),
+});
+
+export const SetPriceWatchSchema = z.object({
+  targetPriceKobo: z.number().int().positive().optional().nullable(),
+  notifyAnyDrop: z.boolean().default(true),
+  notifyOffers: z.boolean().default(true),
 });
 
 export const PlaceBidSchema = z.object({
@@ -171,4 +275,9 @@ export type SubmitDealerApplicationInput = z.infer<typeof SubmitDealerApplicatio
 export type CreateListingInput = z.infer<typeof CreateListingSchema>;
 export type PlaceBidInput = z.infer<typeof PlaceBidSchema>;
 export type CreateAuctionInput = z.infer<typeof CreateAuctionSchema>;
+export type VehicleVerificationRequestInput = z.infer<typeof VehicleVerificationRequestSchema>;
+export type InitiatePurchaseInput = z.infer<typeof InitiatePurchaseSchema>;
+export type CreateVehicleLotInput = z.infer<typeof CreateVehicleLotSchema>;
+export type ParticipateLotInput = z.infer<typeof ParticipateLotSchema>;
+export type SetPriceWatchInput = z.infer<typeof SetPriceWatchSchema>;
 

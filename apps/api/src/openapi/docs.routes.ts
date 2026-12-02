@@ -642,6 +642,89 @@ const openApiSpec = {
         },
       },
     },
+    '/verifications/check': {
+      post: {
+        tags: ['Vehicle Verification'],
+        summary: 'VIN, customs and police check',
+        description: 'Validates VIN, decodes it, compares against a listing, queries NCS customs and the police adapter. Police results are never simulated: if the provider is not configured, officialPoliceConfirmation is false.',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['vin'],
+                properties: { vin: { type: 'string', example: '4T1BF1FK5JU123456' }, listingId: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Verification result (persisted)' }, '400': { description: 'Invalid VIN' } },
+      },
+    },
+    '/verifications/history': {
+      get: { tags: ['Vehicle Verification'], summary: 'My verification history', security: [{ BearerAuth: [] }], responses: { '200': { description: 'Past verifications' } } },
+    },
+    '/discovery/recommendations': {
+      get: {
+        tags: ['Discovery & Compare'],
+        summary: 'Budget-based vehicle recommendations',
+        parameters: [
+          { name: 'minBudget', in: 'query', schema: { type: 'integer' }, description: 'Naira' },
+          { name: 'maxBudget', in: 'query', schema: { type: 'integer' }, description: 'Naira' },
+          { name: 'bodyTypes', in: 'query', schema: { type: 'string' }, description: 'Comma separated' },
+          { name: 'preferences', in: 'query', schema: { type: 'string' }, description: 'sporty,luxury,rugged,family,economy' },
+          { name: 'includeNearbyAlternatives', in: 'query', schema: { type: 'boolean', default: false } },
+        ],
+        responses: { '200': { description: 'Recommendations grouped by body type' } },
+      },
+    },
+    '/compare': {
+      get: { tags: ['Discovery & Compare'], summary: 'Compare up to 4 vehicles', parameters: [{ name: 'ids', in: 'query', schema: { type: 'string' } }], responses: { '200': { description: 'Side-by-side comparison' } } },
+    },
+    '/favorites/{listingId}': {
+      post: { tags: ['Favourites & Watches'], summary: 'Save vehicle', security: [{ BearerAuth: [] }], parameters: [{ name: 'listingId', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Saved' } } },
+      delete: { tags: ['Favourites & Watches'], summary: 'Remove saved vehicle', security: [{ BearerAuth: [] }], parameters: [{ name: 'listingId', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Removed' } } },
+    },
+    '/listings/{id}/watch-price': {
+      get: { tags: ['Favourites & Watches'], summary: 'Get price watch', security: [{ BearerAuth: [] }], parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Watch state' } } },
+      post: { tags: ['Favourites & Watches'], summary: 'Watch price with optional target', security: [{ BearerAuth: [] }], parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Watching' } } },
+      delete: { tags: ['Favourites & Watches'], summary: 'Stop watching', security: [{ BearerAuth: [] }], parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Stopped' } } },
+    },
+    '/watches': {
+      get: { tags: ['Favourites & Watches'], summary: 'My watched vehicles', security: [{ BearerAuth: [] }], responses: { '200': { description: 'Watches' } } },
+    },
+    '/notifications/preferences': {
+      get: { tags: ['Notifications'], summary: 'Get alert preferences', security: [{ BearerAuth: [] }], responses: { '200': { description: 'Preferences' } } },
+      patch: { tags: ['Notifications'], summary: 'Update alert preferences', security: [{ BearerAuth: [] }], responses: { '200': { description: 'Updated' } } },
+    },
+    '/purchases/initiate': {
+      post: {
+        tags: ['Buy Now'],
+        summary: 'Reserve vehicle and create purchase order',
+        description: 'Atomically reserves the vehicle (409 if already reserved). Does NOT mark it sold; only verified payment does.',
+        security: [{ BearerAuth: [] }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['listingId'], properties: { listingId: { type: 'string' } } } } } },
+        responses: { '201': { description: 'Order created (GM-ORD-...)' }, '409': { description: 'Vehicle unavailable or reserved' } },
+      },
+    },
+    '/purchases/{idOrRef}/verify-payment': {
+      post: { tags: ['Buy Now'], summary: 'Verify Paystack payment', security: [{ BearerAuth: [] }], parameters: [{ name: 'idOrRef', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Order completed if payment verified' } } },
+    },
+    '/purchases/{idOrRef}/cancel': {
+      post: { tags: ['Buy Now'], summary: 'Cancel order and release reservation', security: [{ BearerAuth: [] }], parameters: [{ name: 'idOrRef', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Cancelled' } } },
+    },
+    '/purchases': {
+      get: { tags: ['Buy Now'], summary: 'My purchase orders', security: [{ BearerAuth: [] }], responses: { '200': { description: 'Orders' } } },
+    },
+    '/lots': {
+      get: { tags: ['Vehicle Lots'], summary: 'List vehicle lots', responses: { '200': { description: 'Lots' } } },
+      post: { tags: ['Vehicle Lots'], summary: 'Create lot (LOT-YYYY-XXXX)', security: [{ BearerAuth: [] }], responses: { '201': { description: 'Lot created' } } },
+    },
+    '/lots/{id}': {
+      get: { tags: ['Vehicle Lots'], summary: 'Lot detail', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Lot' } } },
+    },
     '/admin/metrics': {
       get: {
         tags: ['Admin Portal'],
